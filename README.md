@@ -446,7 +446,7 @@ $ just test       # go test -race with coverage
 $ just lint       # golangci-lint (default: all)
 $ just build      # ./pasadizo-check
 $ just release    # Linux amd64 and arm64 binaries in dist/
-$ node --test web/tests/
+$ node --test web/tests/*.test.mjs
 ```
 
 `just dev` has no TLS, so the TLS, HTTP/2 and HTTP/3 checks are skipped there. To work on them, make a self-signed certificate for `127.0.0.1`, set `http.cert_file`/`key_file`, and open the backend URL in the browser once to accept the certificate. The SYN and `TCP_INFO` checks need Linux; on other systems the backend reports them as unsupported.

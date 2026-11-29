@@ -48,11 +48,12 @@ func savedSYN(c *net.TCPConn) ([]byte, error) {
 	// unix.GetsockoptString stops at the first NUL byte, and IP headers are
 	// full of them, so call getsockopt directly.
 	buf := make([]byte, savedSYNMax)
-	size := uint32(len(buf))
+	size := uint32(savedSYNMax)
 
 	var errno syscall.Errno
 
 	err = rc.Control(func(fd uintptr) {
+		//nolint:gosec // getsockopt takes raw pointers; buf and size outlive the call.
 		_, _, errno = unix.Syscall6(unix.SYS_GETSOCKOPT, fd, unix.IPPROTO_TCP, tcpSavedSYN,
 			uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&size)), 0)
 	})

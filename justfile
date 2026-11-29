@@ -13,8 +13,14 @@ release:
 test:
     go test -race -v ./... -covermode=atomic -coverprofile=coverage.out
 
+# lint for Linux too: the SYN and TCP_INFO code only builds there
 lint:
     golangci-lint run -c .golangci.yml
+    GOOS=linux golangci-lint run -c .golangci.yml
+
+# the page's helper tests
+test-web:
+    node --test web/tests/*.test.mjs
 
 tidy:
     go mod tidy

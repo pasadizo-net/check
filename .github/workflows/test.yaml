@@ -41,7 +41,7 @@ jobs:
       - name: Syntax-check the page's modules
         run: for f in web/config.js web/js/*.js web/js/checks/*.js; do node --check "$f"; done
       - name: Test the page's helpers
-        run: node --test web/tests/
+        run: node --test web/tests/*.test.mjs
 
   build:
     needs: [lint, test]
