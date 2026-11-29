@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pasadizo Check</title>
+<meta name="description" content="See what websites and networks can learn about your connection: WebRTC, DNS and IPv6 leaks, UDP bypass, TLS, HTTP/2 and TCP fingerprints, latency, time zone and language.">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="assets/logo.svg" type="image/svg+xml">
+<link rel="stylesheet" href="styles.css">
+<script type="module" src="js/app.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap top-row">
+    <a class="brand" href="./">
+      <img src="assets/logo.svg" alt="" width="36" height="36">
+      <span><strong>Pasadizo</strong> Check</span>
+    </a>
+    <button id="backend-pill" class="pill" type="button" aria-haspopup="dialog" aria-controls="backend-dialog">
+      <span class="dot" aria-hidden="true"></span>
+      <span class="pill-text">Backend: checking…</span>
+    </button>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>What can they see about your connection?</h1>
+    <p class="lead">This page runs the checks that websites, anti-fraud systems and network filters use to spot a proxy or VPN, or to find the real network behind it. Every result says what was measured and why it matters.</p>
+    <div class="summary" id="summary" aria-live="polite">
+      <div class="counts" id="counts"></div>
+      <div class="actions">
+        <button id="run" class="btn primary" type="button">Run again</button>
+        <button id="copy" class="btn" type="button">Copy report</button>
+      </div>
+    </div>
+    <p class="legend">
+      <span class="badge pass">No signal</span> nothing detectable
+      <span class="badge warn">Signal</span> a sign of a proxy or VPN
+      <span class="badge fail">Leak</span> shows your real network or location
+      <span class="badge info">Info</span>
+      <span class="badge skip">Skipped</span>
+    </p>
+  </section>
+
+  <section class="group" data-section="exit">
+    <h2>Leaks around the tunnel</h2>
+    <p class="group-lead">Traffic that goes around the tunnel shows your real address or network to the other side.</p>
+    <div class="cards"></div>
+  </section>
+
+  <section class="group" data-section="proxy">
+    <h2>Proxy and VPN fingerprints</h2>
+    <p class="group-lead">Even when nothing leaks, the way a connection looks can tell a server that a proxy or VPN made it.</p>
+    <div class="cards"></div>
+  </section>
+
+  <section class="group" data-section="browser">
+    <h2>Browser consistency</h2>
+    <p class="group-lead">Your browser describes your device and region. Sites compare this description with the network you arrive from.</p>
+    <div class="cards"></div>
+  </section>
+
+  <section class="group" data-section="more">
+    <h2>Other apps and the limits of this page</h2>
+    <div class="cards static">
+      <article class="card open">
+        <div class="card-body">
+          <h3>Check traffic that is not from a browser</h3>
+          <p>This page sees only your browser's traffic. Apps (Telegram, games, system services) use their own network stacks and can take a different path. Run these from any device or app path you want to check, and compare the result with this page:</p>
+          <pre class="cmd" id="cli-cmds">Connect a backend to see the commands.</pre>
+          <p>If a device sits behind a Pasadizo gateway, every app on it should show the same exit as this page.</p>
+        </div>
+      </article>
+      <article class="card open">
+        <div class="card-body">
+          <h3>What this page cannot test</h3>
+          <ul class="plain">
+            <li><strong>Deep packet inspection of the tunnel itself.</strong> Filters classify tunnels by packet sizes and timing, entropy, TLS-in-TLS patterns, SNI and by actively probing the server. That happens on the network path or against the server, and a browser cannot open raw sockets to check it.</li>
+            <li><strong>The exit server's reputation lists.</strong> Commercial VPN/proxy databases are private; the hosting-network check here is an approximation.</li>
+            <li><strong>Fingerprints that need no network at all.</strong> Canvas, fonts and audio fingerprints identify a browser, not a proxy; other tools cover them.</li>
+          </ul>
+        </div>
+      </article>
+      <article class="card open">
+        <div class="card-body">
+          <h3>Privacy</h3>
+          <p>The checks run in your browser. They send requests to the backend shown in the header, which keeps no logs (DNS test answers stay in memory for ten minutes). Without a backend, the page asks public services instead: <code>ipify.org</code> for your address, <code>ipwho.is</code> and <code>ipapi.co</code> for its network, and the public STUN servers of Google and Cloudflare for WebRTC. Those services see your address.</p>
+        </div>
+      </article>
+    </div>
+  </section>
+</main>
+
+<footer class="foot">
+  <div class="wrap">
+    <a href="https://github.com/pasadizo-net/check">Source</a> ·
+    <a href="https://github.com/pasadizo-net">Pasadizo</a> ·
+    Free software under the GNU GPL v3 or later
+  </div>
+</footer>
+
+<dialog id="backend-dialog" class="dialog">
+  <form method="dialog" class="dialog-body" id="backend-form">
+    <h2>Backend</h2>
+    <p id="backend-status" class="muted"></p>
+    <ul id="backend-features" class="features"></ul>
+    <label for="backend-url">Backend URL</label>
+    <input id="backend-url" type="url" placeholder="https://check.example.org" autocomplete="off" spellcheck="false">
+    <p class="muted small">Leave empty to use the default. The value stays in this browser only.</p>
+    <div class="dialog-actions">
+      <button class="btn" value="reset" type="submit">Use default</button>
+      <button class="btn" value="retry" type="submit">Retry</button>
+      <button class="btn primary" value="save" type="submit">Save and run</button>
+    </div>
+  </form>
+</dialog>
+
+<template id="card-tpl">
+  <article class="card">
+    <button class="card-head" type="button" aria-expanded="false">
+      <span class="badge"></span>
+      <span class="card-title"></span>
+      <span class="card-summary"></span>
+      <span class="chev" aria-hidden="true"></span>
+    </button>
+    <div class="card-body" hidden>
+      <table class="kv"><tbody></tbody></table>
+      <p class="why"></p>
+      <details class="raw"><summary>Raw data</summary><pre></pre></details>
+    </div>
+  </article>
+</template>
+</body>
+</html>

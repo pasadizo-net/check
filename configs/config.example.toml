@@ -1,0 +1,46 @@
+# pasadizo-check backend configuration.
+# Every key can also be set from the environment, for example
+# PASADIZO_CHECK_HTTP__LISTEN=":443" (double underscore between levels).
+
+[log]
+level = "info"
+
+[http]
+# Main origin: TCP only, so the latency check measures a TCP connection.
+listen = ":443"
+# Without a certificate the server speaks plaintext HTTP/1.1 (local development only).
+# The certificate must cover the main name, v4.<zone> and v6.<zone>.
+cert_file = "/etc/letsencrypt/live/check.example.org/fullchain.pem"
+key_file = "/etc/letsencrypt/live/check.example.org/privkey.pem"
+# Page origins that may read the API.
+allowed_origins = ["https://pasadizo-net.github.io"]
+
+[http3]
+# HTTP/3 test origin: TCP and UDP on this port. The TCP side advertises
+# Alt-Svc so the browser switches to QUIC.
+enabled = true
+listen = ":8443"
+
+[dns]
+# Authoritative server for the DNS leak test. Delegate the zone to this host:
+#   leak.example.org.  NS  ns-check.example.org.
+#   ns-check.example.org.  A  203.0.113.10
+enabled = true
+listen = ":53"
+zone = "leak.example.org"
+ipv4 = "203.0.113.10"
+ipv6 = "2001:db8::10"
+ns = ["ns-check.example.org"]
+
+[geo]
+# MaxMind-format databases. IPinfo Lite (one file, free) or GeoLite2 Country/City + ASN.
+country_db = "/var/lib/pasadizo-check/ipinfo_lite.mmdb"
+asn_db = ""
+
+[endpoints]
+# Public URLs the page uses. Empty values are derived:
+# ipv4/ipv6 from dns.zone (https://v4.<zone>, https://v6.<zone>),
+# http3 from the request host and http3.listen.
+ipv4 = ""
+ipv6 = ""
+http3 = ""

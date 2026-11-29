@@ -1,0 +1,9 @@
+/pasadizo-check
+/dist/
+*.test
+*.out
+coverage.*
+*.mmdb
+.DS_Store
+/.idea
+/.vscode
