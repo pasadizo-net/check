@@ -458,6 +458,7 @@ CI (`.github/workflows/test.yaml`) runs golangci-lint, the Go tests with the rac
 | Symptom | Likely cause |
 | --- | --- |
 | 🔴 Backend unreachable, but `curl` works | The page's origin is not in `http.allowed_origins` (the browser console shows a CORS error), or the browser does not trust the certificate. |
+| 🔴 Backend unreachable when the backend is on `localhost` or a LAN address | Browsers block a public page (`github.io`) from calling private addresses (Local Network Access in Firefox, Private Network Access in Chrome), silently. Serve the page locally too (`just dev`), or give the backend a public address. |
 | 🔴 Backend unreachable, `curl` fails too | Port 443 closed, service down (`systemctl status pasadizo-check`), or the server is blocked on your network. |
 | DNS: "No DNS query reached the backend's DNS server" | The zone is not delegated, or port 53 is closed. `dig +trace <name>.leak.example.org` shows where it stops. |
 | UDP: "HTTP/3 never connected" every time | UDP on the HTTP/3 port is closed, or the network drops QUIC. `curl --http3-only https://check.example.org:8443/api/ip` tells them apart. |
