@@ -10,6 +10,19 @@ const LANG_COUNTRIES = {
   vi: ["VN"], my: ["MM"], be: ["BY"], kk: ["KZ"], uz: ["UZ"], tk: ["TM"], az: ["AZ"],
 };
 
+// The IANA time zones of a country, from the browser's own data
+// (Intl.Locale getTimeZones / timeZones). Empty where unsupported.
+export function countryTimeZones(country) {
+  if (!country || typeof Intl.Locale !== "function") return [];
+  try {
+    const loc = new Intl.Locale(`und-${country}`);
+    const zones = typeof loc.getTimeZones === "function" ? loc.getTimeZones() : loc.timeZones;
+    return Array.isArray(zones) ? zones : [];
+  } catch {
+    return [];
+  }
+}
+
 export const timezoneCheck = {
   id: "timezone",
   section: "browser",
@@ -31,6 +44,21 @@ export const timezoneCheck = {
       return {
         status: "fail",
         summary: `Your clock is ${tz} (${fmtOffset(mine)}) but your exit is in ${g.country_name || g.country} (${fmtOffset(exitOffset)})`,
+        rows,
+      };
+    }
+    // No time zone for the address: compare with every zone of its country,
+    // which the browser itself knows (no request leaves the page).
+    const zones = countryTimeZones(g.country);
+    if (zones.length) {
+      const offsets = [...new Set(zones.map((z) => tzOffsetMinutes(z)).filter((o) => o !== null))];
+      rows[2] = ["Exit country's time zones", zones.slice(0, 6).join(", ") + (zones.length > 6 ? ` and ${zones.length - 6} more` : "")];
+      if (zones.includes(tz) || offsets.includes(mine)) {
+        return { status: "pass", summary: `${tz} fits ${g.country_name || g.country}`, rows };
+      }
+      return {
+        status: "fail",
+        summary: `Your clock is ${tz} (${fmtOffset(mine)}); no time zone of ${g.country_name || g.country} has that offset (${offsets.map(fmtOffset).join(", ")})`,
         rows,
       };
     }

@@ -87,6 +87,12 @@ func New(cfg Config, logger *slog.Logger) *Server {
 	}
 }
 
+// HasIPv4 reports whether names under the zone answer A records.
+func (s *Server) HasIPv4() bool { return s.cfg.IPv4.IsValid() }
+
+// HasIPv6 reports whether names under the zone answer AAAA records.
+func (s *Server) HasIPv6() bool { return s.cfg.IPv6.IsValid() }
+
 // Zone returns the zone without the trailing dot.
 func (s *Server) Zone() string { return strings.TrimSuffix(s.zone, ".") }
 

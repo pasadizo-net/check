@@ -155,11 +155,11 @@ func (s *Server) endpoints(r *http.Request) endpoints {
 
 	if s.dns != nil {
 		zone := s.dns.Zone()
-		if e.IPv4 == "" && s.cfg.DNS.IPv4 != "" {
+		if e.IPv4 == "" && s.dns.HasIPv4() {
 			e.IPv4 = scheme + "://" + dnsleak.LabelIPv4 + "." + zone
 		}
 
-		if e.IPv6 == "" && s.cfg.DNS.IPv6 != "" {
+		if e.IPv6 == "" && s.dns.HasIPv6() {
 			e.IPv6 = scheme + "://" + dnsleak.LabelIPv6 + "." + zone
 		}
 	}

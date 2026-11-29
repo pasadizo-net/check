@@ -1,0 +1,137 @@
+package dnsleak //nolint:testpackage // tests the unexported query handler.
+
+import (
+	"log/slog"
+	"net"
+	"net/netip"
+	"testing"
+
+	"github.com/miekg/dns"
+)
+
+// fakeWriter is a dns.ResponseWriter that keeps the reply.
+type fakeWriter struct {
+	dns.ResponseWriter
+
+	remote net.Addr
+	reply  *dns.Msg
+}
+
+func (f *fakeWriter) RemoteAddr() net.Addr { return f.remote }
+
+func (f *fakeWriter) WriteMsg(m *dns.Msg) error {
+	f.reply = m
+
+	return nil
+}
+
+func newServer() *Server {
+	return New(Config{
+		Listen: "",
+		Zone:   "Leak.Example.org",
+		IPv4:   netip.MustParseAddr("192.0.2.1"),
+		IPv6:   netip.MustParseAddr("2001:db8::1"),
+		NS:     []string{"ns.example.org"},
+	}, slog.New(slog.DiscardHandler))
+}
+
+func ask(s *Server, name string, qtype uint16, ecs string) *dns.Msg {
+	m := new(dns.Msg)
+	m.SetQuestion(name, qtype)
+
+	if ecs != "" {
+		p := netip.MustParsePrefix(ecs)
+		m.SetEdns0(dns.DefaultMsgSize, false)
+		opt := m.IsEdns0()
+		opt.Option = append(opt.Option, &dns.EDNS0_SUBNET{ //nolint:exhaustruct_v5 // scope is set by the resolver.
+			Code:          dns.EDNS0SUBNET,
+			Family:        1,
+			SourceNetmask: uint8(p.Bits()), //nolint:gosec // a prefix length is at most 128.
+			Address:       net.IP(p.Addr().AsSlice()),
+		})
+	}
+
+	w := &fakeWriter{remote: &net.UDPAddr{IP: net.IPv4(203, 0, 113, 9), Port: 5353}} //nolint:exhaustruct_v5 // test fake.
+	s.serve(w, m)
+
+	return w.reply
+}
+
+func TestTokenQueriesAreRecorded(t *testing.T) {
+	t.Parallel()
+
+	s := newServer()
+
+	r := ask(s, "0123456789abcdef-1.leak.example.org.", dns.TypeA, "198.51.100.0/24")
+	if len(r.Answer) != 1 || r.Answer[0].Header().Ttl != 0 {
+		t.Fatalf("test names must answer with TTL 0: %v", r.Answer)
+	}
+
+	q := s.Queries("0123456789abcdef")
+	if len(q) != 1 {
+		t.Fatalf("queries = %v", q)
+	}
+
+	if q[0].Resolver.String() != "203.0.113.9" || q[0].ECS != "198.51.100.0/24" || q[0].Type != "A" {
+		t.Fatalf("recorded %+v", q[0])
+	}
+}
+
+func TestFamilyNames(t *testing.T) {
+	t.Parallel()
+
+	s := newServer()
+
+	if r := ask(s, "v4.leak.example.org.", dns.TypeAAAA, ""); len(r.Answer) != 0 {
+		t.Fatalf("v4 must not answer AAAA: %v", r.Answer)
+	}
+
+	if r := ask(s, "v6.leak.example.org.", dns.TypeA, ""); len(r.Answer) != 0 {
+		t.Fatalf("v6 must not answer A: %v", r.Answer)
+	}
+
+	if r := ask(s, "v6.leak.example.org.", dns.TypeAAAA, ""); len(r.Answer) != 1 {
+		t.Fatalf("v6 must answer AAAA: %v", r.Answer)
+	}
+
+	if len(s.Queries("v4")) != 0 {
+		t.Fatal("reserved labels must not be recorded as tokens")
+	}
+}
+
+func TestOutsideZoneIsRefused(t *testing.T) {
+	t.Parallel()
+
+	if r := ask(newServer(), "example.com.", dns.TypeA, ""); r.Rcode != dns.RcodeRefused {
+		t.Fatalf("rcode = %s", dns.RcodeToString[r.Rcode])
+	}
+}
+
+func TestApexAnswersNSAndSOA(t *testing.T) {
+	t.Parallel()
+
+	s := newServer()
+
+	if r := ask(s, "leak.example.org.", dns.TypeNS, ""); len(r.Answer) != 1 {
+		t.Fatalf("NS = %v", r.Answer)
+	}
+
+	if r := ask(s, "leak.example.org.", dns.TypeSOA, ""); len(r.Answer) != 1 || !r.Authoritative {
+		t.Fatalf("SOA = %v", r.Answer)
+	}
+}
+
+func TestValidToken(t *testing.T) {
+	t.Parallel()
+
+	for tok, want := range map[string]bool{
+		"0123456789abcdef":   true,
+		"0123456789ABCDEF":   false,
+		"0123456789abcdef-1": false, // the API takes the bare token
+		"short":              false,
+	} {
+		if got := ValidToken(tok); got != want {
+			t.Errorf("ValidToken(%q) = %v", tok, got)
+		}
+	}
+}

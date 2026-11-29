@@ -123,8 +123,13 @@ func (s *Server) jobs(ctx context.Context) ([]job, error) {
 		return nil, fmt.Errorf("main listener: %w", err)
 	}
 
+	scheme := "https "
+	if s.certs == nil {
+		scheme = "http (plaintext) "
+	}
+
 	jobs := []job{{
-		name: "https " + s.cfg.HTTP.Listen,
+		name: scheme + s.cfg.HTTP.Listen,
 		run: func(ctx context.Context) error {
 			return capture.NewAcceptor(s.tlsConfig(), false, s.handler(false), s.logger).Serve(ctx, mainLn)
 		},

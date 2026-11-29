@@ -1,0 +1,59 @@
+package config_test
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"testing"
+
+	"github.com/pasadizo-net/check/internal/infra/config"
+)
+
+func TestLoadFileThenEnv(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "c.toml")
+
+	content := `[http]
+listen = ":9443"
+[dns]
+enabled = true
+zone = "leak.example.org"
+ipv4 = "192.0.2.1"
+`
+
+	err := os.WriteFile(path, []byte(content), 0o600)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("PASADIZO_CHECK_HTTP3__LISTEN", ":7443")
+
+	cfg, err := config.Load(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	if cfg.HTTP.Listen != ":9443" || cfg.HTTP3.Listen != ":7443" || cfg.DNS.Zone != "leak.example.org" {
+		t.Fatalf("got %+v", cfg)
+	}
+
+	if cfg.HTTP.AllowedOrigins[0] != "https://pasadizo-net.github.io" {
+		t.Fatalf("default origin lost: %v", cfg.HTTP.AllowedOrigins)
+	}
+}
+
+func TestValidate(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Default()
+	cfg.HTTP.CertFile = "/only/cert"
+	cfg.DNS.Enabled = true
+
+	err := cfg.Validate()
+	if !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("want ErrInvalid, got %v", err)
+	}
+
+	if err := config.Default().Validate(); err != nil {
+		t.Fatalf("defaults must be valid: %v", err)
+	}
+}
