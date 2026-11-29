@@ -55,7 +55,7 @@ jobs:
         with:
           go-version-file: go.mod
       - run: GOOS=linux GOARCH=${{ matrix.arch }} CGO_ENABLED=0 go build -trimpath -o pasadizo-check-linux-${{ matrix.arch }} ./cmd/pasadizo-check
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: pasadizo-check-linux-${{ matrix.arch }}
           path: pasadizo-check-linux-${{ matrix.arch }}
