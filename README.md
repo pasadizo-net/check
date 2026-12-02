@@ -338,6 +338,22 @@ export default {
 
 If the page is served from another origin (a fork, a custom domain), add that origin to `http.allowed_origins`.
 
+### Self-hosting with the page, as a container
+
+The image `ghcr.io/pasadizo-net/check` (amd64 and arm64, built from `main` and from tags) carries the backend with the page embedded. With `http.serve_page = true`, `https://<host>:<port>/` opens the page, already pointed at that backend, so no GitHub Pages and no `?backend=` are needed. This is the way to run a private instance: browsers block a public page from calling a private address, but a page served by the backend itself has no such problem.
+
+The backend must still receive client connections directly, so publish its ports on the host (Docker Swarm: `mode: host`), never behind a reverse proxy. Next to Traefik it can use Traefik's certificates: mount Traefik's `acme.json` read-only, set `http.acme_json` to it, and give the backend's name a Traefik router (a redirect to the backend's port is enough), so that Traefik obtains and renews the certificate. Reading a root-only `acme.json` needs the container to run as root (`--user 0`).
+
+```console
+$ docker run -d --name pasadizo-check --user 0 \
+    -p 8444:8444/tcp -p 8445:8445/tcp -p 8445:8445/udp \
+    -v /srv/traefik/certs/acme.json:/acme.json:ro \
+    -e PASADIZO_CHECK_HTTP__LISTEN=:8444 -e PASADIZO_CHECK_HTTP3__LISTEN=:8445 \
+    -e PASADIZO_CHECK_HTTP__ACME_JSON=/acme.json -e PASADIZO_CHECK_HTTP__ACME_DOMAIN=check.example.org \
+    -e PASADIZO_CHECK_HTTP__SERVE_PAGE=true \
+    ghcr.io/pasadizo-net/check
+```
+
 ## Configuration reference
 
 The configuration is layered: built-in defaults, then the TOML file, then environment variables. An environment variable is the key in upper case with the prefix `PASADIZO_CHECK_` and a double underscore between levels: `http.cert_file` is `PASADIZO_CHECK_HTTP__CERT_FILE`. Lists take a TOML file. [`configs/config.example.toml`](configs/config.example.toml) is a complete example.
@@ -347,6 +363,8 @@ The configuration is layered: built-in defaults, then the TOML file, then enviro
 | `log.level` | `info` | `debug`, `info`, `warn` or `error`. Logs are JSON on stderr and never contain visitors' addresses. |
 | `http.listen` | `:443` | Main origin (TCP). |
 | `http.cert_file`, `http.key_file` | empty | Certificate chain and key (PEM). Both or neither. Without them: plaintext development mode. The files are re-read when they change. |
+| `http.acme_json`, `http.acme_domain` | empty | Read the certificates from a Traefik `acme.json` instead of `cert_file`/`key_file`, picked by the name the client asks for (wildcards too); `acme_domain` is the name for a client without SNI. The file is re-read when it changes, so Traefik's renewals need no restart. Excludes `cert_file`. |
+| `http.serve_page` | `false` | Serve the page itself at `/`, with a `config.js` that points it at this backend, so one origin carries the page and the API. The page's own HTTP/3 request is allowed from any port of the same host. |
 | `http.allowed_origins` | `["https://pasadizo-net.github.io"]` | Page origins that may read the API (CORS and `Timing-Allow-Origin`). `"*"` allows any. |
 | `http3.enabled` | `true` | Serve the HTTP/3 origin. Needs a certificate. |
 | `http3.listen` | `:8443` | HTTP/3 origin, TCP and UDP. It must differ from `http.listen`. |
