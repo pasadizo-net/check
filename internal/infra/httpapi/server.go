@@ -33,7 +33,7 @@ type Server struct {
 	dns     *dnsleak.Server
 	logger  *slog.Logger
 	version string
-	certs   *certLoader
+	certs   certSource
 
 	// quicHellos keeps the ClientHello of QUIC handshakes in progress, by
 	// remote address, until the HTTP/3 connection context picks it up.
@@ -59,7 +59,15 @@ func New(cfg config.Config, geoResolver *geo.Resolver, dnsServer *dnsleak.Server
 		quicHellos: sync.Map{},
 	}
 
-	if cfg.TLSEnabled() {
+	switch {
+	case cfg.HTTP.ACMEJSON != "":
+		certs, err := newACMELoader(cfg.HTTP.ACMEJSON, cfg.HTTP.ACMEDomain)
+		if err != nil {
+			return nil, err
+		}
+
+		s.certs = certs
+	case cfg.TLSEnabled():
 		certs, err := newCertLoader(cfg.HTTP.CertFile, cfg.HTTP.KeyFile)
 		if err != nil {
 			return nil, err
@@ -238,9 +246,13 @@ func (s *Server) helloJanitor(ctx context.Context) error {
 	}
 }
 
-func (s *Server) originAllowed(origin string) (string, bool) {
+func (s *Server) originAllowed(origin, host string) (string, bool) {
 	if s.certs == nil {
 		return "*", true // development mode: plaintext and any origin.
+	}
+
+	if s.cfg.HTTP.ServePage && sameHost(origin, host) {
+		return origin, true // the page this backend serves.
 	}
 
 	if slices.Contains(s.cfg.HTTP.AllowedOrigins, "*") {

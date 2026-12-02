@@ -45,6 +45,15 @@ type HTTP struct {
 	// TLS or HTTP/2 fingerprint is possible then.
 	CertFile string `json:"cert_file" koanf:"cert_file"`
 	KeyFile  string `json:"key_file"  koanf:"key_file"`
+	// ACMEJSON reads the certificates from a Traefik acme.json instead of
+	// cert_file and key_file, picked by the name the client asks for, so a
+	// backend next to Traefik needs no certificate of its own. ACMEDomain is
+	// the name used when a client sends no SNI.
+	ACMEJSON   string `json:"acme_json"   koanf:"acme_json"`
+	ACMEDomain string `json:"acme_domain" koanf:"acme_domain"`
+	// ServePage serves the page itself at /, with a config.js that points it
+	// at this backend, so one origin carries the page and the API.
+	ServePage bool `json:"serve_page" koanf:"serve_page"`
 	// AllowedOrigins lists the page origins that may read the API.
 	AllowedOrigins []string `json:"allowed_origins" koanf:"allowed_origins"`
 }
@@ -93,6 +102,9 @@ func Default() Config {
 			Listen:         ":443",
 			CertFile:       "",
 			KeyFile:        "",
+			ACMEJSON:       "",
+			ACMEDomain:     "",
+			ServePage:      false,
 			AllowedOrigins: []string{"https://pasadizo-net.github.io"},
 		},
 		HTTP3: HTTP3{Enabled: true, Listen: ":8443"},
@@ -153,6 +165,10 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("%w: http.cert_file and http.key_file must be set together", ErrInvalid))
 	}
 
+	if c.HTTP.ACMEJSON != "" && c.HTTP.CertFile != "" {
+		errs = append(errs, fmt.Errorf("%w: http.acme_json and http.cert_file exclude each other", ErrInvalid))
+	}
+
 	if c.DNS.Enabled && c.DNS.Zone == "" {
 		errs = append(errs, fmt.Errorf("%w: dns.zone is required when dns.enabled is true", ErrInvalid))
 	}
@@ -165,4 +181,4 @@ func (c Config) Validate() error {
 }
 
 // TLSEnabled reports whether a certificate is configured.
-func (c Config) TLSEnabled() bool { return c.HTTP.CertFile != "" }
+func (c Config) TLSEnabled() bool { return c.HTTP.CertFile != "" || c.HTTP.ACMEJSON != "" }

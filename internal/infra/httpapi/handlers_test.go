@@ -119,11 +119,12 @@ func TestOriginAllowListWithTLS(t *testing.T) {
 	s := newTestServer(t, false)
 	s.certs = &certLoader{} //nolint:exhaustruct_v5 // only its presence matters here.
 
-	if _, ok := s.originAllowed("https://evil.example"); ok {
+	if _, ok := s.originAllowed("https://evil.example", "check.example.org"); ok {
 		t.Fatal("an unlisted origin was allowed")
 	}
 
-	if o, ok := s.originAllowed("https://pasadizo-net.github.io"); !ok || o != "https://pasadizo-net.github.io" {
+	page := "https://pasadizo-net.github.io"
+	if o, ok := s.originAllowed(page, "check.example.org"); !ok || o != page {
 		t.Fatalf("the default origin was refused: %q %v", o, ok)
 	}
 }
