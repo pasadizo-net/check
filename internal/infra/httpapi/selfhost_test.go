@@ -165,10 +165,11 @@ func TestServedPagePointsAtItsOwnOrigin(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	// The main listener's own TLS leaves r.TLS unset: the certificate decides.
+	s.certs = &certLoader{} //nolint:exhaustruct_v5 // only its presence matters here.
 	h := s.handler(false)
 
 	r := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "https://safe.example.org:8444/config.js", nil)
-	r.TLS = &tls.ConnectionState{} //nolint:exhaustruct_v5 // only its presence matters.
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, r)
 

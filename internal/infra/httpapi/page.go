@@ -26,8 +26,10 @@ func pageFiles() fs.FS {
 // pageConfig is the page's config.js, pointing at the origin the page was
 // loaded from.
 func (s *Server) pageConfig(w http.ResponseWriter, r *http.Request) {
+	// The main listener does the TLS handshake itself (to keep the
+	// ClientHello), so r.TLS is never set: the certificate decides.
 	scheme := "http"
-	if r.TLS != nil {
+	if s.certs != nil {
 		scheme = "https"
 	}
 
