@@ -28,7 +28,11 @@ const (
 
 func (s *Server) handler(aux bool) http.Handler {
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET /{$}", s.root)
+	if s.cfg.HTTP.ServePage && !aux {
+		s.pageRoutes(mux)
+	} else {
+		mux.HandleFunc("GET /{$}", s.root)
+	}
 	mux.HandleFunc("GET /api/health", s.health)
 	mux.HandleFunc("GET /api/info", s.info)
 	mux.HandleFunc("GET /api/ip", s.ip)
@@ -49,7 +53,7 @@ func (s *Server) middleware(next http.Handler, aux bool) http.Handler {
 		h := w.Header()
 
 		if origin := r.Header.Get("Origin"); origin != "" {
-			if allow, ok := s.originAllowed(origin); ok {
+			if allow, ok := s.originAllowed(origin, r.Host); ok {
 				h.Set("Access-Control-Allow-Origin", allow)
 				h.Set("Timing-Allow-Origin", allow)
 				h.Add("Vary", "Origin")

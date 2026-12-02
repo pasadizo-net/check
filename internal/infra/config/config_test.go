@@ -57,3 +57,19 @@ func TestValidate(t *testing.T) {
 		t.Fatalf("defaults must be valid: %v", err)
 	}
 }
+
+func TestValidateRefusesTwoCertificateSources(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Default()
+	cfg.HTTP.CertFile, cfg.HTTP.KeyFile, cfg.HTTP.ACMEJSON = "a.pem", "b.pem", "acme.json"
+
+	if err := cfg.Validate(); !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("want ErrInvalid, got %v", err)
+	}
+
+	cfg.HTTP.CertFile, cfg.HTTP.KeyFile = "", ""
+	if err := cfg.Validate(); err != nil || !cfg.TLSEnabled() {
+		t.Fatalf("acme_json alone: %v, TLS %v", err, cfg.TLSEnabled())
+	}
+}

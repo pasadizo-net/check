@@ -12,8 +12,14 @@ listen = ":443"
 # The certificate must cover the main name, v4.<zone> and v6.<zone>.
 cert_file = "/etc/letsencrypt/live/check.example.org/fullchain.pem"
 key_file = "/etc/letsencrypt/live/check.example.org/privkey.pem"
+# Or read the certificates from a Traefik acme.json (excludes cert_file), by
+# the name the client asks for; acme_domain is used for a client without SNI.
+# acme_json = "/srv/traefik/certs/acme.json"
+# acme_domain = "check.example.org"
 # Page origins that may read the API.
 allowed_origins = ["https://pasadizo-net.github.io"]
+# Serve the page itself at /, pointed at this backend (one origin for both).
+serve_page = false
 
 [http3]
 # HTTP/3 test origin: TCP and UDP on this port. The TCP side advertises

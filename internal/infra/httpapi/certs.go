@@ -10,6 +10,12 @@ import (
 
 const certCheckInterval = time.Minute
 
+// certSource gives the TLS handshake its certificate: files (certLoader) or a
+// Traefik acme.json (acmeLoader).
+type certSource interface {
+	get(hello *tls.ClientHelloInfo) (*tls.Certificate, error)
+}
+
 // certLoader serves a certificate from files and reloads it when the files
 // change, so a renewal (certbot, acme.sh) needs no restart.
 type certLoader struct {
