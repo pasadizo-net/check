@@ -73,3 +73,38 @@ func TestValidateRefusesTwoCertificateSources(t *testing.T) {
 		t.Fatalf("acme_json alone: %v, TLS %v", err, cfg.TLSEnabled())
 	}
 }
+
+func TestValidateAutocertAndProxies(t *testing.T) {
+	t.Parallel()
+
+	cfg := config.Default()
+	cfg.HTTP.Autocert.Domains = []string{"safe.example.org"}
+
+	if err := cfg.Validate(); err != nil || !cfg.TLSEnabled() {
+		t.Fatalf("autocert alone: %v, TLS %v", err, cfg.TLSEnabled())
+	}
+
+	cfg.HTTP.ACMEJSON = "acme.json"
+	if err := cfg.Validate(); !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("autocert with acme_json: want ErrInvalid, got %v", err)
+	}
+
+	cfg.HTTP.ACMEJSON = ""
+	cfg.HTTP.Autocert.CacheDir = ""
+	if err := cfg.Validate(); !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("autocert without a cache: want ErrInvalid, got %v", err)
+	}
+
+	cfg = config.Default()
+	cfg.HTTP.ProxyProtocolFrom = []string{"10.0.1.0/24", "192.0.2.5"}
+
+	p, err := cfg.ProxyPrefixes()
+	if err != nil || len(p) != 2 || p[1].Bits() != 32 {
+		t.Fatalf("proxies: %v %v", p, err)
+	}
+
+	cfg.HTTP.ProxyProtocolFrom = []string{"not-a-network"}
+	if err := cfg.Validate(); !errors.Is(err, config.ErrInvalid) {
+		t.Fatalf("bad proxy: want ErrInvalid, got %v", err)
+	}
+}

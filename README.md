@@ -354,6 +354,12 @@ $ docker run -d --name pasadizo-check --user 0 \
     ghcr.io/pasadizo-net/check
 ```
 
+### Behind a TCP proxy (Traefik passthrough)
+
+When the backend cannot have port 443 to itself, put it behind a TCP proxy that does not open the TLS: the browser's ClientHello and HTTP/2 frames then still reach the backend unchanged, so the TLS and HTTP/2 fingerprints stay the browser's. With Traefik that is a TCP router with `tls.passthrough=true` for the backend's name, and a service with `proxyProtocol.version=2`, so the backend learns the client's address from the PROXY protocol (`http.proxy_protocol_from` set to the proxy's network). Traefik cannot obtain a certificate for a name it passes through, so the backend gets its own with `http.autocert`: the TLS-ALPN-01 challenge is a TLS handshake for the name and passes through like any other.
+
+What a proxy costs: the SYN, the kernel's round trip and the packet size belong to the proxy's connection, so the TCP/IP stack, latency and MTU checks are skipped. HTTP/3 cannot pass through a TCP proxy; give its port (`http3.listen`) to the backend directly, and the page uses it by itself.
+
 ## Configuration reference
 
 The configuration is layered: built-in defaults, then the TOML file, then environment variables. An environment variable is the key in upper case with the prefix `PASADIZO_CHECK_` and a double underscore between levels: `http.cert_file` is `PASADIZO_CHECK_HTTP__CERT_FILE`. Lists take a TOML file. [`configs/config.example.toml`](configs/config.example.toml) is a complete example.
@@ -364,6 +370,8 @@ The configuration is layered: built-in defaults, then the TOML file, then enviro
 | `http.listen` | `:443` | Main origin (TCP). |
 | `http.cert_file`, `http.key_file` | empty | Certificate chain and key (PEM). Both or neither. Without them: plaintext development mode. The files are re-read when they change. |
 | `http.acme_json`, `http.acme_domain` | empty | Read the certificates from a Traefik `acme.json` instead of `cert_file`/`key_file`, picked by the name the client asks for (wildcards too); `acme_domain` is the name for a client without SNI. The file is re-read when it changes, so Traefik's renewals need no restart. Excludes `cert_file`. |
+| `http.autocert.domains`, `http.autocert.cache_dir`, `http.autocert.email` | empty, `/var/lib/pasadizo-check/autocert`, empty | Get the certificate from Let's Encrypt by itself, with the TLS-ALPN-01 challenge on the main listener, and renew it. `domains` turns it on; the cache directory must be writable and kept across restarts. Excludes `cert_file` and `acme_json`. |
+| `http.proxy_protocol_from` | empty | Addresses or networks of a TCP proxy in front of the main listener. A connection from one of them must start with a PROXY protocol v1 or v2 header, and the header's client address stands for the connection. The SYN and `TCP_INFO` of such a connection are the proxy's, so they are not reported and `/api/health` shows `tcp_syn` and `tcp_info` as off. Other sources are served as before. |
 | `http.serve_page` | `false` | Serve the page itself at `/`, with a `config.js` that points it at this backend, so one origin carries the page and the API. The page's own HTTP/3 request is allowed from any port of the same host. |
 | `http.allowed_origins` | `["https://pasadizo-net.github.io"]` | Page origins that may read the API (CORS and `Timing-Allow-Origin`). `"*"` allows any. |
 | `http3.enabled` | `true` | Serve the HTTP/3 origin. Needs a certificate. |

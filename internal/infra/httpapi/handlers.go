@@ -121,7 +121,8 @@ type healthResponse struct {
 }
 
 func (s *Server) health(w http.ResponseWriter, r *http.Request) {
-	linux := runtime.GOOS == "linux"
+	// Behind a TCP proxy the SYN and TCP statistics are the proxy's.
+	linux := runtime.GOOS == "linux" && len(s.cfg.HTTP.ProxyProtocolFrom) == 0
 	tlsOn := s.certs != nil
 
 	resp := healthResponse{
@@ -360,6 +361,10 @@ func fillFromConn(resp *infoResponse, c *capture.Conn, r *http.Request) {
 		}
 
 		return
+	}
+
+	if c.Proxied {
+		return // the SYN and TCP statistics would be the proxy's.
 	}
 
 	resp.TCP = tcpFromConn(c)

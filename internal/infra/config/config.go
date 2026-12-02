@@ -5,6 +5,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -54,8 +55,24 @@ type HTTP struct {
 	// ServePage serves the page itself at /, with a config.js that points it
 	// at this backend, so one origin carries the page and the API.
 	ServePage bool `json:"serve_page" koanf:"serve_page"`
+	// ProxyProtocolFrom lists the networks of a TCP proxy in front of the main
+	// listener (for example Traefik with TLS passthrough). A connection from
+	// one of them must start with a PROXY protocol v1 or v2 header, whose
+	// client address the backend then uses. The SYN and TCP_INFO of such a
+	// connection are the proxy's, so they are not reported.
+	ProxyProtocolFrom []string `json:"proxy_protocol_from" koanf:"proxy_protocol_from"`
+	// Autocert gets the certificate from Let's Encrypt by itself (TLS-ALPN-01
+	// on the main listener), instead of cert_file or acme_json.
+	Autocert Autocert `json:"autocert" koanf:"autocert"`
 	// AllowedOrigins lists the page origins that may read the API.
 	AllowedOrigins []string `json:"allowed_origins" koanf:"allowed_origins"`
+}
+
+// Autocert configures certificates from Let's Encrypt. Domains turns it on.
+type Autocert struct {
+	Domains  []string `json:"domains"   koanf:"domains"`
+	CacheDir string   `json:"cache_dir" koanf:"cache_dir"`
+	Email    string   `json:"email"     koanf:"email"`
 }
 
 // HTTP3 configures the HTTP/3 test origin: TCP and UDP on the same port, on
@@ -99,13 +116,15 @@ func Default() Config {
 	return Config{
 		Log: Log{Level: "info"},
 		HTTP: HTTP{
-			Listen:         ":443",
-			CertFile:       "",
-			KeyFile:        "",
-			ACMEJSON:       "",
-			ACMEDomain:     "",
-			ServePage:      false,
-			AllowedOrigins: []string{"https://pasadizo-net.github.io"},
+			Listen:            ":443",
+			CertFile:          "",
+			KeyFile:           "",
+			ACMEJSON:          "",
+			ACMEDomain:        "",
+			ServePage:         false,
+			ProxyProtocolFrom: nil,
+			Autocert:          Autocert{Domains: nil, CacheDir: "/var/lib/pasadizo-check/autocert", Email: ""},
+			AllowedOrigins:    []string{"https://pasadizo-net.github.io"},
 		},
 		HTTP3: HTTP3{Enabled: true, Listen: ":8443"},
 		DNS:   DNS{Enabled: false, Listen: ":53", Zone: "", IPv4: "", IPv6: "", NS: nil},
@@ -165,8 +184,24 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("%w: http.cert_file and http.key_file must be set together", ErrInvalid))
 	}
 
-	if c.HTTP.ACMEJSON != "" && c.HTTP.CertFile != "" {
-		errs = append(errs, fmt.Errorf("%w: http.acme_json and http.cert_file exclude each other", ErrInvalid))
+	sources := 0
+
+	for _, set := range []bool{c.HTTP.CertFile != "", c.HTTP.ACMEJSON != "", len(c.HTTP.Autocert.Domains) > 0} {
+		if set {
+			sources++
+		}
+	}
+
+	if sources > 1 {
+		errs = append(errs, fmt.Errorf("%w: http.cert_file, http.acme_json and http.autocert exclude each other", ErrInvalid))
+	}
+
+	if len(c.HTTP.Autocert.Domains) > 0 && c.HTTP.Autocert.CacheDir == "" {
+		errs = append(errs, fmt.Errorf("%w: http.autocert.cache_dir is required", ErrInvalid))
+	}
+
+	if _, err := c.ProxyPrefixes(); err != nil {
+		errs = append(errs, err)
 	}
 
 	if c.DNS.Enabled && c.DNS.Zone == "" {
@@ -181,4 +216,29 @@ func (c Config) Validate() error {
 }
 
 // TLSEnabled reports whether a certificate is configured.
-func (c Config) TLSEnabled() bool { return c.HTTP.CertFile != "" || c.HTTP.ACMEJSON != "" }
+func (c Config) TLSEnabled() bool {
+	return c.HTTP.CertFile != "" || c.HTTP.ACMEJSON != "" || len(c.HTTP.Autocert.Domains) > 0
+}
+
+// ProxyPrefixes parses http.proxy_protocol_from; a bare address counts as a
+// single host.
+func (c Config) ProxyPrefixes() ([]netip.Prefix, error) {
+	out := make([]netip.Prefix, 0, len(c.HTTP.ProxyProtocolFrom))
+
+	for _, s := range c.HTTP.ProxyProtocolFrom {
+		if p, err := netip.ParsePrefix(s); err == nil {
+			out = append(out, p.Masked())
+
+			continue
+		}
+
+		a, err := netip.ParseAddr(s)
+		if err != nil {
+			return nil, fmt.Errorf("%w: http.proxy_protocol_from %q is not an address or a network", ErrInvalid, s)
+		}
+
+		out = append(out, netip.PrefixFrom(a, a.BitLen()))
+	}
+
+	return out, nil
+}
