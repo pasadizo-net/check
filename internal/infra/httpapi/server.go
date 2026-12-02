@@ -22,6 +22,7 @@ import (
 	"github.com/pasadizo-net/check/internal/infra/geo"
 	"github.com/quic-go/quic-go"
 	"github.com/quic-go/quic-go/http3"
+	"golang.org/x/crypto/acme"
 )
 
 const helloTTL = time.Minute
@@ -34,6 +35,9 @@ type Server struct {
 	logger  *slog.Logger
 	version string
 	certs   certSource
+	// autocert is true when certs gets its certificate from Let's Encrypt
+	// (TLS-ALPN-01), so the main listener must offer the ACME ALPN.
+	autocert bool
 
 	// quicHellos keeps the ClientHello of QUIC handshakes in progress, by
 	// remote address, until the HTTP/3 connection context picks it up.
@@ -56,10 +60,14 @@ func New(cfg config.Config, geoResolver *geo.Resolver, dnsServer *dnsleak.Server
 		logger:     logger,
 		version:    version,
 		certs:      nil,
+		autocert:   false,
 		quicHellos: sync.Map{},
 	}
 
 	switch {
+	case len(cfg.HTTP.Autocert.Domains) > 0:
+		s.certs = newAutocert(cfg.HTTP.Autocert)
+		s.autocert = true
 	case cfg.HTTP.ACMEJSON != "":
 		certs, err := newACMELoader(cfg.HTTP.ACMEJSON, cfg.HTTP.ACMEDomain)
 		if err != nil {
@@ -136,10 +144,22 @@ func (s *Server) jobs(ctx context.Context) ([]job, error) {
 		scheme = "http (plaintext) "
 	}
 
+	proxies, err := s.cfg.ProxyPrefixes()
+	if err != nil {
+		_ = mainLn.Close()
+
+		return nil, err //nolint:wrapcheck // config.Validate's own error.
+	}
+
+	mainConf := s.tlsConfig()
+	if mainConf != nil && s.autocert {
+		mainConf.NextProtos = append(mainConf.NextProtos, acme.ALPNProto)
+	}
+
 	jobs := []job{{
 		name: scheme + s.cfg.HTTP.Listen,
 		run: func(ctx context.Context) error {
-			return capture.NewAcceptor(s.tlsConfig(), false, s.handler(false), s.logger).Serve(ctx, mainLn)
+			return capture.NewAcceptor(mainConf, false, s.handler(false), s.logger).WithProxyFrom(proxies).Serve(ctx, mainLn)
 		},
 	}}
 

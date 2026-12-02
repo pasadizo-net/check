@@ -20,6 +20,17 @@ key_file = "/etc/letsencrypt/live/check.example.org/privkey.pem"
 allowed_origins = ["https://pasadizo-net.github.io"]
 # Serve the page itself at /, pointed at this backend (one origin for both).
 serve_page = false
+# A TCP proxy in front (Traefik with TLS passthrough): its connections carry a
+# PROXY protocol header with the client's address. Its SYN and TCP_INFO are not
+# the client's, so those checks are skipped.
+# proxy_protocol_from = ["10.0.1.0/24"]
+
+# Or get the certificate from Let's Encrypt by itself (TLS-ALPN-01 on the main
+# listener; excludes cert_file and acme_json).
+# [http.autocert]
+# domains = ["check.example.org"]
+# cache_dir = "/var/lib/pasadizo-check/autocert"
+# email = ""
 
 [http3]
 # HTTP/3 test origin: TCP and UDP on this port. The TCP side advertises

@@ -28,6 +28,9 @@ type Conn struct {
 	Accepted time.Time
 	// Aux is true for connections to the HTTP/3 bootstrap listener.
 	Aux bool
+	// Proxied is true when the connection came through a TCP proxy (a PROXY
+	// protocol header): its SYN and TCP statistics are the proxy's.
+	Proxied bool
 
 	tcp   *net.TCPConn
 	syn   []byte

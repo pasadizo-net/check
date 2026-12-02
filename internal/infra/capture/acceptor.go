@@ -8,8 +8,11 @@ import (
 	"log/slog"
 	"net"
 	"net/http"
+	"net/netip"
 	"sync"
 	"time"
+
+	"github.com/pires/go-proxyproto"
 )
 
 const (
@@ -44,6 +47,9 @@ type Acceptor struct {
 	tlsConf *tls.Config
 	aux     bool
 	logger  *slog.Logger
+	// proxyFrom lists the TCP proxies whose connections start with a PROXY
+	// protocol header.
+	proxyFrom []netip.Prefix
 
 	srv *http.Server
 	ln  *chanListener
@@ -58,10 +64,11 @@ func NewAcceptor(tlsConf *tls.Config, aux bool, handler http.Handler, logger *sl
 	protocols.SetUnencryptedHTTP2(true)
 
 	return &Acceptor{
-		tlsConf: tlsConf,
-		aux:     aux,
-		logger:  logger,
-		ln:      newChanListener(),
+		tlsConf:   tlsConf,
+		aux:       aux,
+		logger:    logger,
+		proxyFrom: nil,
+		ln:        newChanListener(),
 		srv: &http.Server{ //nolint:exhaustruct_v5 // defaults are fine for the rest.
 			Handler:           handler,
 			Protocols:         &protocols,
@@ -77,6 +84,32 @@ func NewAcceptor(tlsConf *tls.Config, aux bool, handler http.Handler, logger *sl
 			},
 		},
 	}
+}
+
+// WithProxyFrom makes connections from these networks carry a PROXY protocol
+// header (v1 or v2) before anything else; the header's client address then
+// stands for the connection. A connection from anywhere else is served as it
+// is.
+func (a *Acceptor) WithProxyFrom(prefixes []netip.Prefix) *Acceptor {
+	a.proxyFrom = prefixes
+
+	return a
+}
+
+// unwrapProxy reads the PROXY protocol header of a connection from a
+// configured proxy. It returns the connection to use, or nil when the header
+// is missing, malformed or carries no client address (the caller closes it).
+func unwrapProxy(c net.Conn) net.Conn {
+	pc := proxyproto.NewConn(c,
+		proxyproto.WithPolicy(proxyproto.REQUIRE),
+		proxyproto.SetReadHeaderTimeout(handshakeTimeout))
+
+	h := pc.ProxyHeader()
+	if h == nil || h.Command != proxyproto.PROXY || h.SourceAddr == nil {
+		return nil
+	}
+
+	return pc
 }
 
 // Serve accepts connections on ln until ctx is done.
@@ -118,10 +151,43 @@ func (a *Acceptor) Serve(ctx context.Context, ln net.Listener) error {
 	}
 }
 
+// fromProxy reports whether addr belongs to a configured proxy.
+func (a *Acceptor) fromProxy(addr net.Addr) bool {
+	if len(a.proxyFrom) == 0 {
+		return false
+	}
+
+	ap, err := netip.ParseAddrPort(addr.String())
+	if err != nil {
+		return false
+	}
+
+	ip := ap.Addr().Unmap()
+
+	for _, p := range a.proxyFrom {
+		if p.Contains(ip) {
+			return true
+		}
+	}
+
+	return false
+}
+
 func (a *Acceptor) handle(ctx context.Context, c net.Conn) {
 	info := newConn(a.aux)
 
-	if tcp, ok := c.(*net.TCPConn); ok {
+	if a.fromProxy(c.RemoteAddr()) {
+		// The SYN and TCP statistics would be the proxy's: keep neither.
+		pc := unwrapProxy(c)
+		if pc == nil {
+			_ = c.Close()
+
+			return
+		}
+
+		c = pc
+		info.Proxied = true
+	} else if tcp, ok := c.(*net.TCPConn); ok {
 		info.tcp = tcp
 		if syn, err := savedSYN(tcp); err == nil {
 			info.syn = syn
