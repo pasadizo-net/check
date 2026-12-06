@@ -39,6 +39,7 @@ func (s *Server) handler(aux bool) http.Handler {
 	mux.HandleFunc("GET /api/ping", s.ping)
 	mux.HandleFunc("GET /api/dns/{token}", s.dnsQueries)
 	mux.HandleFunc("GET /api/geo/{ip}", s.geoLookup)
+	mux.HandleFunc("GET /api/", notFound)
 
 	return s.middleware(mux, aux)
 }
@@ -78,20 +79,34 @@ func (s *Server) middleware(next http.Handler, aux bool) http.Handler {
 	})
 }
 
-func writeJSON(w http.ResponseWriter, status int, v any) {
+// writeJSON writes v compactly, which saves packets on lossy links; ?pretty
+// indents it for people reading it with curl.
+func writeJSON(w http.ResponseWriter, r *http.Request, status int, v any) {
 	w.Header().Set("Content-Type", "application/json")
 	w.WriteHeader(status)
 
 	enc := json.NewEncoder(w)
-	enc.SetIndent("", "  ")
+	if r.URL.Query().Has("pretty") {
+		enc.SetIndent("", "  ")
+	}
+
 	_ = enc.Encode(v) //nolint:errchkjson // the status line is out; a write error has no one to go to.
+}
+
+// writeError writes {"error": msg}, which the page shows as it is.
+func writeError(w http.ResponseWriter, r *http.Request, status int, msg string) {
+	writeJSON(w, r, status, map[string]string{errorKey: msg})
+}
+
+func notFound(w http.ResponseWriter, r *http.Request) {
+	writeError(w, r, http.StatusNotFound, "this backend has no such endpoint")
 }
 
 func (s *Server) root(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	_, _ = fmt.Fprintf(w, "pasadizo-check backend %s\n%s\n%s\n", s.version,
 		"Open the page at https://pasadizo-net.github.io/check/",
-		"API: /api/health /api/info /api/ip /api/ping /api/dns/{token} /api/geo/{ip}")
+		"API: /api/health /api/info /api/ip /api/ping /api/dns/{token} /api/geo/{ip} (add ?pretty to indent)")
 }
 
 type features struct {
@@ -147,7 +162,7 @@ func (s *Server) health(w http.ResponseWriter, r *http.Request) {
 		resp.DNSZone = s.dns.Zone()
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, r, http.StatusOK, resp)
 }
 
 func (s *Server) endpoints(r *http.Request) endpoints {
@@ -208,7 +223,7 @@ type ipResponse struct {
 
 func (s *Server) ip(w http.ResponseWriter, r *http.Request) {
 	a := clientAddr(r).Addr()
-	writeJSON(w, http.StatusOK, ipResponse{
+	writeJSON(w, r, http.StatusOK, ipResponse{
 		IP:        a.String(),
 		IPVersion: ipVersion(a),
 		Protocol:  r.Proto,
@@ -222,12 +237,12 @@ func (s *Server) ip(w http.ResponseWriter, r *http.Request) {
 func (s *Server) geoLookup(w http.ResponseWriter, r *http.Request) {
 	a, err := netip.ParseAddr(r.PathValue("ip"))
 	if err != nil {
-		writeJSON(w, http.StatusBadRequest, map[string]string{errorKey: "not an IP address"})
+		writeError(w, r, http.StatusBadRequest, "not an IP address")
 
 		return
 	}
 
-	writeJSON(w, http.StatusOK, map[string]*geo.Info{"geo": s.geo.Lookup(a)})
+	writeJSON(w, r, http.StatusOK, map[string]*geo.Info{"geo": s.geo.Lookup(a)})
 }
 
 type pingResponse struct {
@@ -241,7 +256,7 @@ func (s *Server) ping(w http.ResponseWriter, r *http.Request) {
 		id = c.ID
 	}
 
-	writeJSON(w, http.StatusOK, pingResponse{ConnID: id, Protocol: r.Proto})
+	writeJSON(w, r, http.StatusOK, pingResponse{ConnID: id, Protocol: r.Proto})
 }
 
 type tlsSummary struct {
@@ -317,7 +332,7 @@ func (s *Server) info(w http.ResponseWriter, r *http.Request) {
 		fillFromConn(&resp, c, r)
 	}
 
-	writeJSON(w, http.StatusOK, resp)
+	writeJSON(w, r, http.StatusOK, resp)
 }
 
 func fillFromConn(resp *infoResponse, c *capture.Conn, r *http.Request) {
@@ -428,14 +443,14 @@ type dnsResponse struct {
 
 func (s *Server) dnsQueries(w http.ResponseWriter, r *http.Request) {
 	if s.dns == nil {
-		writeJSON(w, http.StatusNotFound, map[string]string{errorKey: "the DNS leak test is not enabled on this backend"})
+		writeError(w, r, http.StatusNotFound, "the DNS leak test is not enabled on this backend")
 
 		return
 	}
 
 	token := r.PathValue("token")
 	if !dnsleak.ValidToken(token) {
-		writeJSON(w, http.StatusBadRequest, map[string]string{errorKey: "token must be 16 hex characters"})
+		writeError(w, r, http.StatusBadRequest, "token must be 16 hex characters")
 
 		return
 	}
@@ -454,5 +469,5 @@ func (s *Server) dnsQueries(w http.ResponseWriter, r *http.Request) {
 		out.Queries = append(out.Queries, rep)
 	}
 
-	writeJSON(w, http.StatusOK, out)
+	writeJSON(w, r, http.StatusOK, out)
 }

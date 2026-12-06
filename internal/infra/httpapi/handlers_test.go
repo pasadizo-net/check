@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"strings"
 	"testing"
 
 	"github.com/pasadizo-net/check/internal/infra/config"
@@ -186,8 +187,31 @@ func TestInfoAndGeo(t *testing.T) {
 		t.Fatalf("geo bad ip: %d", rec.Code)
 	}
 
-	const noGeo = "{\n  \"geo\": null\n}\n"
+	const noGeo = "{\"geo\":null}\n"
 	if rec := get(t, h, "/api/geo/192.0.2.1", nil); rec.Code != http.StatusOK || rec.Body.String() != noGeo {
 		t.Fatalf("geo without database: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestErrorsAreJSONAndPrettyIsOptIn(t *testing.T) {
+	t.Parallel()
+
+	h := newTestServer(t, false).handler(false)
+
+	rec := get(t, h, "/api/nope", nil)
+	if rec.Code != http.StatusNotFound || rec.Header().Get("Content-Type") != "application/json" {
+		t.Fatalf("unknown endpoint: %d %q", rec.Code, rec.Header().Get("Content-Type"))
+	}
+
+	if e := decode[map[string]string](t, rec); e["error"] == "" {
+		t.Fatalf("no error message: %q", rec.Body.String())
+	}
+
+	if body := get(t, h, "/api/ping", nil).Body.String(); strings.Contains(body, "\n ") {
+		t.Fatalf("compact by default, got %q", body)
+	}
+
+	if body := get(t, h, "/api/ping?pretty", nil).Body.String(); !strings.Contains(body, "\n  \"conn_id\"") {
+		t.Fatalf("?pretty does not indent: %q", body)
 	}
 }
