@@ -1,10 +1,12 @@
 package dnsleak //nolint:testpackage // tests the unexported query handler.
 
 import (
+	"context"
 	"log/slog"
 	"net"
 	"net/netip"
 	"testing"
+	"time"
 
 	"github.com/miekg/dns"
 )
@@ -133,5 +135,72 @@ func TestValidToken(t *testing.T) {
 		if got := ValidToken(tok); got != want {
 			t.Errorf("ValidToken(%q) = %v", tok, got)
 		}
+	}
+}
+
+const waitToken = "0123456789abcdef"
+
+func TestWaitReturnsRecordedQueriesAtOnce(t *testing.T) {
+	t.Parallel()
+
+	s := newServer()
+	ask(s, waitToken+"-1.leak.example.org.", dns.TypeA, "")
+
+	start := time.Now()
+	if q := s.Wait(t.Context(), waitToken, 5*time.Second); len(q) != 1 {
+		t.Fatalf("queries = %v", q)
+	}
+
+	if took := time.Since(start); took > time.Second {
+		t.Fatalf("Wait took %s with a query already recorded", took)
+	}
+}
+
+func TestWaitReturnsWhenTheFirstQueryArrives(t *testing.T) {
+	t.Parallel()
+
+	s := newServer()
+
+	go func() {
+		time.Sleep(50 * time.Millisecond)
+		ask(s, waitToken+"-1.leak.example.org.", dns.TypeA, "")
+		ask(s, waitToken+"-2.leak.example.org.", dns.TypeAAAA, "")
+	}()
+
+	start := time.Now()
+	q := s.Wait(t.Context(), waitToken, 5*time.Second)
+
+	if len(q) != 2 {
+		t.Fatalf("queries = %v, want both resolvers' queries", q)
+	}
+
+	if took := time.Since(start); took > 3*time.Second {
+		t.Fatalf("Wait took %s; it must answer soon after the first query", took)
+	}
+}
+
+func TestWaitGivesUpAfterTheLimit(t *testing.T) {
+	t.Parallel()
+
+	s := newServer()
+	start := time.Now()
+
+	if q := s.Wait(t.Context(), waitToken, 100*time.Millisecond); len(q) != 0 {
+		t.Fatalf("queries = %v", q)
+	}
+
+	if took := time.Since(start); took < 100*time.Millisecond || took > 2*time.Second {
+		t.Fatalf("Wait took %s, want about 100ms", took)
+	}
+}
+
+func TestWaitStopsWithTheRequest(t *testing.T) {
+	t.Parallel()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+
+	if q := newServer().Wait(ctx, waitToken, 5*time.Second); len(q) != 0 {
+		t.Fatalf("queries = %v", q)
 	}
 }

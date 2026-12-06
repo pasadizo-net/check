@@ -9,6 +9,7 @@ import (
 	"net/netip"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -24,6 +25,8 @@ const (
 	errorKey     = "error"
 	altSvcMaxAge = 86400
 	msPerSecond  = 1000.0
+	// maxDNSWait caps /api/dns/{token}?wait=, the long-poll for the first query.
+	maxDNSWait = 5 * time.Second
 )
 
 func (s *Server) handler(aux bool) http.Handler {
@@ -455,7 +458,20 @@ func (s *Server) dnsQueries(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	queries := s.dns.Queries(token)
+	wait, ok := dnsWait(r.URL.Query().Get("wait"))
+	if !ok {
+		writeError(w, r, http.StatusBadRequest, "wait must be a number of seconds")
+
+		return
+	}
+
+	var queries []dnsleak.Query
+	if wait > 0 {
+		queries = s.dns.Wait(r.Context(), token, wait)
+	} else {
+		queries = s.dns.Queries(token)
+	}
+
 	out := dnsResponse{Token: token, Zone: s.dns.Zone(), Queries: make([]dnsQueryReport, 0, len(queries))}
 
 	for _, q := range queries {
@@ -470,4 +486,19 @@ func (s *Server) dnsQueries(w http.ResponseWriter, r *http.Request) {
 	}
 
 	writeJSON(w, r, http.StatusOK, out)
+}
+
+// dnsWait parses ?wait=, in seconds, capped at maxDNSWait. An empty value is
+// no wait.
+func dnsWait(v string) (time.Duration, bool) {
+	if v == "" {
+		return 0, true
+	}
+
+	secs, err := strconv.ParseFloat(v, 64)
+	if err != nil || !(secs >= 0) { // also refuses NaN
+		return 0, false
+	}
+
+	return time.Duration(min(secs, maxDNSWait.Seconds()) * float64(time.Second)), true
 }

@@ -29,6 +29,9 @@ const (
 	soaExpire      = 86400
 	soaMinimum     = 0
 	hostmasterUser = "hostmaster"
+	// waitSettle is how long Wait keeps collecting after the first query, so
+	// that the other resolvers asking for the same names are in the answer.
+	waitSettle = 800 * time.Millisecond
 )
 
 // Reserved labels directly under the zone.
@@ -55,6 +58,12 @@ type Query struct {
 type entry struct {
 	created time.Time
 	queries []Query
+	// notify is closed, and replaced, when a query is recorded.
+	notify chan struct{}
+}
+
+func newEntry(created time.Time) *entry {
+	return &entry{created: created, queries: nil, notify: make(chan struct{})}
 }
 
 // Config configures the DNS server.
@@ -143,6 +152,52 @@ func (s *Server) Queries(token string) []Query {
 	return append([]Query(nil), e.queries...)
 }
 
+// Wait returns the queries recorded for token. When there are none yet, it
+// waits up to d for the first one, then a little longer for the other
+// resolvers, so that the page can ask once instead of polling.
+func (s *Server) Wait(ctx context.Context, token string, d time.Duration) []Query {
+	ctx, cancel := context.WithTimeout(ctx, d)
+	defer cancel()
+
+	s.mu.Lock()
+
+	e, ok := s.tokens[token]
+	if !ok {
+		if len(s.tokens) >= maxTokens {
+			s.mu.Unlock()
+
+			return []Query{}
+		}
+
+		e = newEntry(time.Now().UTC())
+		s.tokens[token] = e
+	}
+
+	if len(e.queries) > 0 {
+		out := append([]Query(nil), e.queries...)
+		s.mu.Unlock()
+
+		return out
+	}
+
+	notify := e.notify
+	s.mu.Unlock()
+
+	select {
+	case <-notify:
+		settle := time.NewTimer(waitSettle)
+		defer settle.Stop()
+
+		select {
+		case <-settle.C:
+		case <-ctx.Done():
+		}
+	case <-ctx.Done():
+	}
+
+	return s.Queries(token)
+}
+
 // ValidToken reports whether token has the format the page generates.
 func ValidToken(token string) bool {
 	m := tokenRE.FindStringSubmatch(token)
@@ -187,12 +242,14 @@ func (s *Server) record(label string, q Query) {
 			return
 		}
 
-		e = &entry{created: q.Time, queries: nil}
+		e = newEntry(q.Time)
 		s.tokens[token] = e
 	}
 
 	if len(e.queries) < maxPerToken {
 		e.queries = append(e.queries, q)
+		close(e.notify)
+		e.notify = make(chan struct{})
 	}
 }
 

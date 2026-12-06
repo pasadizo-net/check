@@ -8,6 +8,7 @@ import (
 	"net/netip"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/pasadizo-net/check/internal/infra/config"
 	"github.com/pasadizo-net/check/internal/infra/dnsleak"
@@ -190,6 +191,55 @@ func TestInfoAndGeo(t *testing.T) {
 	const noGeo = "{\"geo\":null}\n"
 	if rec := get(t, h, "/api/geo/192.0.2.1", nil); rec.Code != http.StatusOK || rec.Body.String() != noGeo {
 		t.Fatalf("geo without database: %d %q", rec.Code, rec.Body.String())
+	}
+}
+
+func TestDNSWaitLongPolls(t *testing.T) {
+	t.Parallel()
+
+	h := newTestServer(t, true).handler(false)
+
+	if rec := get(t, h, "/api/dns/0123456789abcdef?wait=soon", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("bad wait: status %d, want 400", rec.Code)
+	}
+
+	if rec := get(t, h, "/api/dns/0123456789abcdef?wait=-1", nil); rec.Code != http.StatusBadRequest {
+		t.Fatalf("negative wait: status %d, want 400", rec.Code)
+	}
+
+	start := time.Now()
+
+	rec := get(t, h, "/api/dns/0123456789abcdef?wait=0.2", nil)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("wait: status %d", rec.Code)
+	}
+
+	if took := time.Since(start); took < 200*time.Millisecond || took > 3*time.Second {
+		t.Fatalf("wait=0.2 took %s", took)
+	}
+
+	if d := decode[dnsResponse](t, rec); len(d.Queries) != 0 {
+		t.Fatalf("unexpected: %+v", d)
+	}
+}
+
+func TestDNSWaitIsCapped(t *testing.T) {
+	t.Parallel()
+
+	for v, want := range map[string]time.Duration{
+		"":    0,
+		"0":   0,
+		"2.5": 2500 * time.Millisecond,
+		"60":  maxDNSWait,
+		"Inf": maxDNSWait,
+	} {
+		if got, ok := dnsWait(v); !ok || got != want {
+			t.Errorf("dnsWait(%q) = %s, %v; want %s", v, got, ok, want)
+		}
+	}
+
+	if _, ok := dnsWait("NaN"); ok {
+		t.Error("NaN accepted")
 	}
 }
 
