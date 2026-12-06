@@ -2,7 +2,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import {
-  describeGeo, fetchJSON, fmtOffset, hostOf, isHosting, randomHex, sameNetwork, tzOffsetMinutes, verdict, withDeadline,
+  describeGeo, fetchJSON, fmtOffset, hostOf, isHosting, randomHex, sameNetwork, textReport, tzOffsetMinutes, verdict, withDeadline,
 } from "../js/util.js";
 
 test("time zone offsets", () => {
@@ -51,6 +51,32 @@ test("the verdict never claims more than the checks that ran", () => {
   assert.deepEqual(verdict({ warn: 1, pass: 5, skip: 8 }, 14), {
     status: "warn", text: "No leaks found, but a proxy or VPN is detectable", note: "8 of 14 checks could not run",
   });
+});
+
+test("the text report lists the worst first, one line per check", () => {
+  const text = textReport({
+    time: new Date("2026-12-06T14:03:59Z"),
+    verdict: { text: "Your real network or location is exposed", note: "1 of 3 checks could not run" },
+    backend: "check.example.org",
+    page: "https://pasadizo-net.github.io/check/",
+    results: [
+      { title: "Exit", status: "pass", summary: "198.51.100.7" },
+      { title: "DNS", status: "skip", summary: "Needs the backend" },
+      { title: "WebRTC", status: "fail", summary: "WebRTC shows 203.0.113.9" },
+    ],
+  });
+  assert.equal(text, [
+    "Pasadizo Check, 2026-12-06 14:03 UTC",
+    "Your real network or location is exposed (1 of 3 checks could not run)",
+    "Backend: check.example.org",
+    "",
+    "✕ Leak · WebRTC: WebRTC shows 203.0.113.9",
+    "✓ No signal · Exit: 198.51.100.7",
+    "– Skipped · DNS: Needs the backend",
+    "",
+    "https://pasadizo-net.github.io/check/",
+  ].join("\n"));
+  assert.match(textReport({ time: new Date(0), verdict: { text: "x", note: "" }, backend: "", results: [] }), /^Pasadizo Check, 1970-01-01 00:00 UTC\nx\nBackend: none\n$/);
 });
 
 test("host names in messages", () => {

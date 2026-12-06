@@ -3,7 +3,7 @@ import { gatherCandidates, newContext } from "./context.js";
 import { dnsCheck, exitCheck, ipv6Check, udpCheck, webrtcCheck } from "./checks/network.js";
 import { h2Check, headersCheck, mtuCheck, rttCheck, tcpCheck, tlsCheck } from "./checks/proxy.js";
 import { languageCheck, timezoneCheck, uaCheck } from "./checks/browser.js";
-import { LABEL, ORDER, parseUA, sleep, verdict, withDeadline } from "./util.js";
+import { LABEL, ORDER, hostOf, parseUA, sleep, textReport, verdict, withDeadline } from "./util.js";
 
 const CHECKS = [
   exitCheck, ipv6Check, webrtcCheck, dnsCheck, udpCheck,
@@ -327,6 +327,16 @@ function report() {
   };
 }
 
+function summaryText() {
+  return textReport({
+    time: new Date(),
+    verdict: verdict(tally(), CHECKS.length),
+    backend: backend.connected ? hostOf(backend.url) : "",
+    page: location.origin + location.pathname,
+    results: CHECKS.filter((c) => results.has(c.id)).map((c) => ({ title: c.title, ...results.get(c.id) })),
+  });
+}
+
 function flash(btn, text) {
   btn.textContent = text;
   announce(text);
@@ -350,9 +360,17 @@ async function copy(btn, text, file, type) {
 }
 
 function setupReports() {
+  const text = $("#copy-text");
   const json = $("#copy-json");
-  json.dataset.label = json.textContent;
+  const share = $("#share");
+  for (const btn of [text, json, share]) btn.dataset.label = btn.textContent;
+  text.addEventListener("click", () => copy(text, summaryText(), "pasadizo-check.txt", "text/plain"));
   json.addEventListener("click", () => copy(json, JSON.stringify(report(), null, 2), "pasadizo-check-report.json", "application/json"));
+  // Phones share straight to a chat; elsewhere copying is simpler.
+  if (navigator.share && matchMedia("(pointer: coarse)").matches) {
+    share.hidden = false;
+    share.addEventListener("click", () => navigator.share({ title: "Pasadizo Check", text: summaryText() }).catch(() => {}));
+  }
 }
 
 function renderCLI() {

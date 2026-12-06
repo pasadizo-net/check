@@ -69,7 +69,7 @@ The box above the cards sums it up, coloured by the worst result: "Your real net
 
 Cards with a leak or a signal open by themselves; the others open with a click. While the checks run, a bar fills under the summary, and a card that waits for an answer says what it waits for and, after three seconds, for how long. **Run again** keeps the old results on the page, dimmed, and replaces each one when its new result arrives.
 
-**Copy JSON** copies every result with its details as JSON (or downloads it where the clipboard is not available), which is the easiest way to share results in an issue. It waits until the run ends.
+To share the results, **Copy summary** copies one line per check, worst first, as plain text for a chat; **Copy JSON** copies every result with its details as JSON, which is the easiest way to share results in an issue. Where the clipboard is not available, both download a file instead. On a phone, **Share** sends the summary straight to another app. The buttons wait until the run ends.
 
 ## The checks
 

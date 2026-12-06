@@ -213,6 +213,7 @@ export const ms = (v) => (v === null || v === undefined || Number.isNaN(v) ? "?"
 // --- results -----------------------------------------------------------------
 
 export const LABEL = { pass: "No signal", warn: "Signal", fail: "Leak", info: "Info", skip: "Skipped", error: "Error", running: "Running" };
+export const GLYPH = { pass: "✓", warn: "!", fail: "✕", info: "i", skip: "–", error: "⚠" };
 // Severity order, for the counts and the text report.
 export const ORDER = ["fail", "warn", "pass", "info", "skip", "error"];
 
@@ -232,3 +233,16 @@ export function verdict(counts, total) {
   return { status: "pass", text: "Nothing detectable found", note: "" };
 }
 
+// textReport is the plain-text summary for a chat message: the verdict, then
+// one line per check, worst first.
+export function textReport({ time, verdict: v, backend, page, results }) {
+  const when = time.toISOString().slice(0, 16).replace("T", " ");
+  const lines = [`Pasadizo Check, ${when} UTC`, v.note ? `${v.text} (${v.note})` : v.text, `Backend: ${backend || "none"}`, ""];
+  for (const status of ORDER) {
+    for (const r of results.filter((x) => x.status === status)) {
+      lines.push(`${GLYPH[status]} ${LABEL[status]} · ${r.title}${r.summary ? `: ${r.summary}` : ""}`);
+    }
+  }
+  if (page) lines.push("", page);
+  return lines.join("\n");
+}
