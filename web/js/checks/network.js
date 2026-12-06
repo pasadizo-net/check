@@ -102,13 +102,13 @@ export const webrtcCheck = {
   why: "WebRTC asks a STUN server over UDP which address it sees, and any page can read the answer without permission. If the tunnel does not carry UDP, or the browser sends WebRTC around the proxy, the answer is your real address.",
   async run(ctx) {
     if (typeof RTCPeerConnection === "undefined") {
-      return { status: "pass", summary: "WebRTC is disabled in this browser", rows: [] };
+      return { status: "pass", summary: "WebRTC is disabled in this browser, so it cannot leak", rows: [] };
     }
     let lines;
     try {
       lines = await gatherCandidates(6000);
     } catch (e) {
-      return { status: "pass", summary: `WebRTC is blocked (${e.message})`, rows: [] };
+      return { status: "pass", summary: `The browser blocks WebRTC (${e.message}), so it cannot leak`, rows: [] };
     }
     const cands = lines.map(parseCandidate);
     const exit = await ctx.exit().catch(() => null);
@@ -125,7 +125,7 @@ export const webrtcCheck = {
     const rows = [
       ["Public addresses seen", publicSeen.join(", ") || "none"],
       ["Local addresses exposed", [...new Set(local.map((c) => c.address))].join(", ") || "none"],
-      ["Hidden behind mDNS", mdns.length ? `${mdns.length} candidate(s)` : "none"],
+      ["Local addresses hidden by the browser (mDNS)", mdns.length ? `${mdns.length} candidate(s)` : "none"],
       ["Your exit address", [...known].join(", ") || "unknown"],
     ];
     const raw = { candidates: lines };
@@ -140,12 +140,12 @@ export const webrtcCheck = {
       };
     }
     if (local.length) {
-      return { status: "warn", summary: `No public leak, but your local address is visible (${local[0].address})`, rows, raw };
+      return { status: "warn", summary: `Your real address stays hidden, but pages can see your address inside your home or office network (${local[0].address})`, rows, raw };
     }
     if (!srflx.length) {
-      return { status: "pass", summary: "No STUN answer: UDP to STUN is blocked or not carried, so nothing leaks", rows, raw };
+      return { status: "pass", summary: "The public STUN servers did not answer (UDP is blocked or not carried), so nothing leaks", rows, raw };
     }
-    return { status: "pass", summary: `WebRTC sees only your exit address (${publicSeen.join(", ")})`, rows, raw };
+    return { status: "pass", summary: `WebRTC shows only your exit address (${publicSeen.join(", ")})`, rows, raw };
   },
 };
 
@@ -260,7 +260,7 @@ export const udpCheck = {
     if (!tcp) return { status: "error", summary: "The HTTP/3 test address did not answer", rows, raw };
     return {
       status: "info",
-      summary: "HTTP/3 never connected: UDP is blocked or not carried (or this browser did not try QUIC yet)",
+      summary: "HTTP/3 never connected: UDP is blocked or not carried, or this browser has not tried it yet (run the page again)",
       rows, raw,
     };
   },

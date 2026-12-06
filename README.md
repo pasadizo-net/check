@@ -119,14 +119,14 @@ Each check below lists what it measures, how it decides, what it needs, and wher
 - **Decides:** **Signal** when the gap is more than 50 ms and your latency is more than 1.8 times the kernel's, or more than 25 ms and 1.4 times (a proxy close to you). **No signal** otherwise.
 - **Needs:** the backend on Linux.
 
-#### TCP/IP stack matches your operating system
+#### Network packets match your device
 
 - **Measures:** the SYN packet that opened the connection: the initial TTL (64 for Linux, Android, macOS and iOS; 128 for Windows; 255 for routers), the window, and the order of the TCP options (p0f-style passive fingerprinting).
 - **Decides:** **Signal** when the packet's operating system family differs from the one your browser claims: a Windows or iPhone browser in a packet made by Linux means another machine opened the connection. **No signal** when they match.
 - **Needs:** the backend on Linux.
 - **Limits:** the guess is coarse by design (Windows, Linux/Android, macOS/iOS, Unix-like, network device). Telling Linux from macOS depends on the option order and can say "Unix-like", which counts as consistent with any non-Windows system.
 
-#### Packet size shows no tunnel
+#### Packet size looks normal
 
 - **Measures:** the maximum segment size (MSS) in the SYN, and the path MTU it implies (MSS + 40 for IPv4, + 60 for IPv6).
 - **Decides:** **No signal** for an MTU of 1492 or more (Ethernet, PPPoE). **Signal** for less, with the usual cause named: 1420 is WireGuard's default, 1400 is common for IPsec, 1380 for OpenVPN, 1280 for a tunnel inside a tunnel.

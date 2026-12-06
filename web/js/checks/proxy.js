@@ -20,7 +20,7 @@ export const headersCheck = {
     if (foreign.length) {
       return { status: "fail", summary: `${found[0].name} carries another address: ${foreign.join(", ")}`, rows, raw };
     }
-    return { status: "warn", summary: `A proxy added ${found.map((h) => h.name).join(", ")}`, rows, raw };
+    return { status: "warn", summary: `A proxy added headers that browsers never send (${found.map((h) => h.name).join(", ")})`, rows, raw };
   },
 };
 
@@ -69,21 +69,21 @@ export const rttCheck = {
     if (gap > 50 && app > kernel * 1.8) {
       return {
         status: "warn",
-        summary: `Requests take ${ms(app)}, but the TCP connection's round trip is only ${ms(kernel)}: about ${ms(gap)} of the path is before the connection, which is where a proxy or tunnel sits`,
+        summary: `Your requests travel about ${ms(gap)} further than the server's own connection: something sits in between, such as a proxy or a tunnel`,
         rows, raw,
       };
     }
     if (gap > 25 && app > kernel * 1.4) {
-      return { status: "warn", summary: `A ${ms(gap)} gap between your latency and the connection's: possibly a proxy close to you`, rows, raw };
+      return { status: "warn", summary: `A small hidden part of the path (${ms(gap)}): possibly a proxy close to you`, rows, raw };
     }
-    return { status: "pass", summary: `Latency matches the connection (${ms(app)} vs ${ms(kernel)})`, rows, raw };
+    return { status: "pass", summary: `Your requests take as long as the server's own connection (${ms(app)} and ${ms(kernel)}): nothing hidden in between`, rows, raw };
   },
 };
 
 export const tcpCheck = {
   id: "tcp",
   section: "proxy",
-  title: "TCP/IP stack matches your operating system",
+  title: "Network packets match your device",
   needs: ["tcp_syn"],
   why: "Each operating system opens TCP connections with its own initial TTL and its own option order. The server reads them from your first packet (passive OS fingerprinting, as p0f does). When a Windows or iPhone browser arrives in a packet made by Linux, the connection was made by another machine: a proxy or VPN server.",
   async run(ctx) {
@@ -102,20 +102,23 @@ export const tcpCheck = {
     const raw = syn;
     const guess = syn.os_guess;
     if (guess === "Unknown" || b.stack === "Unknown") {
-      return { status: "info", summary: `The packet looks like ${guess}; your browser says ${b.os}`, rows, raw };
+      const summary = guess === "Unknown"
+        ? `The packets could not be matched to a known system, so there is nothing to compare with ${b.os}`
+        : `Your browser's system could not be identified, so the packets (${guess}) have nothing to compare with`;
+      return { status: "info", summary, rows, raw };
     }
     if (guess === "Unix-like") {
       return b.stack === "Windows"
-        ? { status: "warn", summary: `Your browser says Windows, but the packet came from a Unix-like stack (TTL ${syn.initial_ttl}): another machine made the connection`, rows, raw }
-        : { status: "pass", summary: `Unix-like packet, consistent with ${b.os}`, rows, raw };
+        ? { status: "warn", summary: "Your browser says Windows, but the connection was opened by a Linux or Unix machine: a proxy or VPN server made it", rows, raw }
+        : { status: "pass", summary: `The packets fit ${b.os}`, rows, raw };
     }
     if (guess === "Network device") {
-      return { status: "warn", summary: `The packet has TTL ${syn.initial_ttl}, typical of routers and some proxies, not of ${b.os}`, rows, raw };
+      return { status: "warn", summary: `The connection looks like it was opened by a router or a proxy, not by ${b.os}`, rows, raw };
     }
     if (guess !== b.stack) {
-      return { status: "warn", summary: `Your browser says ${b.os}, but the TCP packet was made by ${guess}: a proxy or VPN server opened this connection`, rows, raw };
+      return { status: "warn", summary: `Your browser says ${b.os}, but the connection was opened by a ${guess} machine: a proxy or VPN server made it`, rows, raw };
     }
-    return { status: "pass", summary: `The packet matches ${b.os} (${guess})`, rows, raw };
+    return { status: "pass", summary: `The packets fit ${b.os}`, rows, raw };
   },
 };
 
@@ -135,7 +138,7 @@ const MTU_NAMES = [
 export const mtuCheck = {
   id: "mtu",
   section: "proxy",
-  title: "Packet size shows no tunnel",
+  title: "Packet size looks normal",
   needs: ["tcp_syn"],
   why: "A tunnel wraps every packet in its own header, so the room left for data (the MSS in your first packet) gets smaller. An MSS of 1460 means a plain 1500-byte Ethernet path; values like 1380 (MTU 1420) are the default of WireGuard. Mobile and PPPoE lines also lower it, so a small value is a hint, not a proof.",
   async run(ctx) {
@@ -149,8 +152,8 @@ export const mtuCheck = {
       ["Path MTU", `${mtu} bytes (IPv${syn.ip_version})`],
       ["Typical of", name],
     ];
-    if (mtu >= 1492) return { status: "pass", summary: `MTU ${mtu}: ${name}`, rows, raw: syn };
-    return { status: "warn", summary: `MTU ${mtu}, smaller than Ethernet: ${name}`, rows, raw: syn };
+    if (mtu >= 1492) return { status: "pass", summary: "Your packets have the normal size: no sign of a tunnel", rows, raw: syn };
+    return { status: "warn", summary: `Your packets are smaller than normal, which is typical of a tunnel (${name})`, rows, raw: syn };
   },
 };
 
@@ -197,17 +200,17 @@ export const tlsCheck = {
     if (t.version && t.version !== "TLS 1.3") problems.push(`${t.version} negotiated (browsers use TLS 1.3)`);
 
     if (b.engine === "unknown") {
-      return { status: "info", summary: `JA4 ${fp.ja4} (unknown browser, nothing to compare with)`, rows, raw };
+      return { status: "info", summary: "Your browser could not be identified, so its encrypted handshake has nothing to compare with", rows, raw };
     }
     if (problems.length) {
       rows.push(["Does not match", problems.join("; ")]);
       return {
         status: "warn",
-        summary: `This handshake does not look like ${b.browser}: ${problems[0]}`,
+        summary: `The encrypted handshake does not look like ${b.browser}'s: ${problems[0]}`,
         rows, raw,
       };
     }
-    return { status: "pass", summary: `Consistent with ${b.browser} · JA4 ${fp.ja4}`, rows, raw };
+    return { status: "pass", summary: `The encrypted handshake looks like ${b.browser}'s`, rows, raw };
   },
 };
 
@@ -232,7 +235,7 @@ export const h2Check = {
     if (info.protocol !== "HTTP/2.0") {
       return {
         status: "warn",
-        summary: `The connection used ${info.protocol}; every current browser uses HTTP/2 here. A proxy that ends TLS may not speak HTTP/2`,
+        summary: `The connection used ${info.protocol}, which current browsers avoid here: a proxy that opens your encrypted connection may be in the way`,
         rows: [["Protocol", info.protocol], ["Header order", (info.header_order || []).join(", ")]],
         raw: info.header_order,
       };
@@ -248,15 +251,15 @@ export const h2Check = {
       ["Header order", h2.header_order.join(", ")],
     ];
     const expected = { chromium: ["m,a,s,p"], gecko: ["m,p,a,s"], webkit: ["m,s,p,a", "m,s,a,p"] }[b.engine];
-    if (!expected) return { status: "info", summary: `Pseudo-header order ${h2.pseudo_order} (${label})`, rows, raw: h2 };
+    if (!expected) return { status: "info", summary: `Your browser could not be identified, so its first HTTP/2 messages have nothing to compare with (they look like ${label})`, rows, raw: h2 };
     if (!expected.includes(h2.pseudo_order)) {
       return {
         status: "warn",
-        summary: `${b.browser} sends ${expected[0]}, but this connection sent ${h2.pseudo_order} (${label}): another HTTP/2 client made it`,
+        summary: `The first HTTP/2 messages do not look like ${b.browser}'s (they look like ${label}): another program made this connection`,
         rows, raw: h2,
       };
     }
-    return { status: "pass", summary: `Consistent with ${b.browser} (${h2.pseudo_order})`, rows, raw: h2 };
+    return { status: "pass", summary: `The first HTTP/2 messages look like ${b.browser}'s`, rows, raw: h2 };
   },
 };
 
