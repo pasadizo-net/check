@@ -1,5 +1,5 @@
 // Leaks around the tunnel: exit network, IPv4/IPv6 split, WebRTC, DNS, UDP.
-import { describeGeo, fetchJSON, randomHex, sameNetwork, sleep, withTimeout } from "../util.js";
+import { describeGeo, fetchJSON, randomHex, sameNetwork, sleep } from "../util.js";
 
 const PUBLIC_DNS_ASNS = {
   13335: "Cloudflare", 15169: "Google", 19281: "Quad9", 36692: "Cisco OpenDNS", 42: "PCH (Quad9)",
@@ -66,29 +66,6 @@ export const ipv6Check = {
   },
 };
 
-function gatherCandidates(timeoutMs) {
-  return new Promise((resolve, reject) => {
-    let pc;
-    try {
-      pc = new RTCPeerConnection({
-        iceServers: [{ urls: ["stun:stun.l.google.com:19302", "stun:stun.cloudflare.com:3478"] }],
-      });
-    } catch (e) {
-      reject(e);
-      return;
-    }
-    const lines = [];
-    const done = () => { try { pc.close(); } catch { /* closed */ } resolve(lines); };
-    const timer = setTimeout(done, timeoutMs);
-    pc.onicecandidate = (ev) => {
-      if (!ev.candidate) { clearTimeout(timer); done(); return; }
-      if (ev.candidate.candidate) lines.push(ev.candidate.candidate);
-    };
-    pc.createDataChannel("probe");
-    pc.createOffer().then((o) => pc.setLocalDescription(o)).catch((e) => { clearTimeout(timer); reject(e); });
-  });
-}
-
 function parseCandidate(line) {
   const f = line.replace(/^candidate:/, "").split(" ");
   const typ = f.indexOf("typ");
@@ -101,15 +78,11 @@ export const webrtcCheck = {
   title: "WebRTC does not reveal another address",
   why: "WebRTC asks a STUN server over UDP which address it sees, and any page can read the answer without permission. If the tunnel does not carry UDP, or the browser sends WebRTC around the proxy, the answer is your real address.",
   async run(ctx) {
-    if (typeof RTCPeerConnection === "undefined") {
-      return { status: "pass", summary: "WebRTC is disabled in this browser, so it cannot leak", rows: [] };
-    }
-    let lines;
-    try {
-      lines = await gatherCandidates(6000);
-    } catch (e) {
-      return { status: "pass", summary: `The browser blocks WebRTC (${e.message}), so it cannot leak`, rows: [] };
-    }
+    ctx.progress("Asking the STUN servers…");
+    const got = await ctx.candidates();
+    if (got.disabled) return { status: "pass", summary: "WebRTC is disabled in this browser, so it cannot leak", rows: [] };
+    if (got.error) return { status: "pass", summary: `The browser blocks WebRTC (${got.error.message}), so it cannot leak`, rows: [] };
+    const lines = got.lines;
     const cands = lines.map(parseCandidate);
     const exit = await ctx.exit().catch(() => null);
     const [v4, v6] = await Promise.all([ctx.family(4), ctx.family(6)]);
@@ -149,24 +122,43 @@ export const webrtcCheck = {
   },
 };
 
+const DNS_WAIT_S = 4; // the backend's long-poll for the first query
+const DNS_ATTEMPTS = 3;
+const DNS_POLL_MS = 9000; // no new attempt after this
+const DNS_GAP_MS = 1200; // the least time between two attempts
+
 export const dnsCheck = {
   id: "dns",
   section: "exit",
   title: "DNS goes through the tunnel",
   needs: ["dns_leak"],
+  budget: 18000,
   why: "Before every connection the device asks a DNS resolver for the address of the name. If those questions go to your ISP's resolver instead of through the tunnel, the ISP sees every site you visit, and sites can see which country's resolver asked. Some public resolvers also forward part of your address (EDNS Client Subnet).",
   async run(ctx) {
     const zone = ctx.backend.health.dns_zone;
     const token = randomHex(8);
     const names = [1, 2, 3, 4, 5].map((i) => `${token}-${i}.${zone}`);
+    ctx.progress("Resolving five test names…");
     // The requests fail (no certificate for these names); resolving them is the point.
-    await withTimeout(Promise.allSettled(names.map((n) => fetch(`https://${n}/`, { mode: "no-cors", cache: "no-store" }))), 4000);
-    let data;
-    for (let attempt = 0; attempt < 3; attempt++) {
-      await sleep(1200);
-      data = await fetchJSON(ctx.backend.api(`/api/dns/${token}`));
-      if (data.queries.length) break;
+    for (const n of names) fetch(`https://${n}/`, { mode: "no-cors", cache: "no-store" }).catch(() => {});
+    // The backend answers as soon as the first query arrives (?wait=). One
+    // that does not know ?wait= answers at once: give the resolvers a moment.
+    const start = performance.now();
+    let data = null;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= DNS_ATTEMPTS && performance.now() - start < DNS_POLL_MS; attempt++) {
+      ctx.progress(attempt === 1 ? "Waiting for the backend's DNS server…" : `Waiting for the backend's DNS server (try ${attempt} of ${DNS_ATTEMPTS})…`);
+      const t0 = performance.now();
+      try {
+        data = await fetchJSON(ctx.backend.api(`/api/dns/${token}?wait=${DNS_WAIT_S}`), { timeout: (DNS_WAIT_S + 3) * 1000 });
+        if (data.queries.length) break;
+      } catch (e) {
+        lastErr = e; // one lost answer on a lossy link: ask again
+      }
+      const left = DNS_GAP_MS - (performance.now() - t0);
+      if (left > 0) await sleep(left);
     }
+    if (!data) throw lastErr;
     const exit = await ctx.exit();
     const byResolver = new Map();
     for (const q of data.queries) {
@@ -184,7 +176,7 @@ export const dnsCheck = {
     const raw = data;
 
     if (!resolvers.length) {
-      return { status: "error", summary: "No DNS query reached the backend's DNS server (DNS blocked, or the zone is not delegated)", rows, raw };
+      return { status: "error", summary: "No DNS query reached the backend's DNS server (DNS is blocked, or the zone is not delegated)", rows, raw };
     }
 
     const ecsLeak = resolvers.find((r) => r.ecs && r.ecs_geo && sameNetwork(r.ecs_geo, exit.geo) === false);
@@ -218,24 +210,36 @@ export const dnsCheck = {
   },
 };
 
+const UDP_TRIES = 6;
+const UDP_LIMIT_MS = 11000; // no new try after this
+
 export const udpCheck = {
   id: "udp",
   section: "exit",
   title: "UDP (HTTP/3) takes the same path",
   needs: ["http3"],
+  budget: 16000,
   why: "Browsers use HTTP/3 over UDP when a site offers it. Many proxies carry only TCP; then UDP is either dropped or, worse, sent directly. A different address over HTTP/3 is a leak. A path that never allows QUIC is also unusual, since most of the web offers it.",
   async run(ctx) {
     const ep = ctx.backend.health.endpoints && ctx.backend.health.endpoints.http3;
     if (!ep) return { status: "skip", summary: "The backend did not publish an HTTP/3 address", rows: [] };
     const exit = await ctx.exit();
     const seen = [];
-    for (let i = 0; i < 6; i++) {
+    const until = performance.now() + UDP_LIMIT_MS;
+    for (let i = 0; i < UDP_TRIES && performance.now() < until; i++) {
+      ctx.progress(i ? `Waiting for the browser to switch to HTTP/3 (try ${i + 1} of ${UDP_TRIES})…` : "Reaching the HTTP/3 test port…");
+      let r;
       try {
-        seen.push(await fetchJSON(`${ep}/api/info?n=${i}`, { timeout: 5000 }));
+        r = await fetchJSON(`${ep}/api/info?n=${i}`, { timeout: i ? 3000 : 6000 });
       } catch (e) {
         seen.push({ error: e.message });
+        // Filters often drop non-standard ports: when even TCP never
+        // answered, more tries only make the page wait.
+        if (!seen.some((x) => x.protocol)) break;
+        continue;
       }
-      if (seen.at(-1).protocol === "HTTP/3.0") break;
+      seen.push(r);
+      if (r.protocol === "HTTP/3.0") break;
       await sleep(400);
     }
     const h3 = seen.find((s) => s.protocol === "HTTP/3.0");
@@ -257,7 +261,14 @@ export const udpCheck = {
       };
     }
     if (h3) return { status: "pass", summary: "HTTP/3 works and uses the same exit: UDP is carried by the tunnel", rows, raw };
-    if (!tcp) return { status: "error", summary: "The HTTP/3 test address did not answer", rows, raw };
+    if (!tcp) {
+      const port = new URL(ep).port || "443";
+      return {
+        status: "info",
+        summary: `The HTTP/3 test port (${port}) cannot be reached from this network, so UDP could not be tested. Filters often block ports like this one`,
+        rows, raw,
+      };
+    }
     return {
       status: "info",
       summary: "HTTP/3 never connected: UDP is blocked or not carried, or this browser has not tried it yet (run the page again)",

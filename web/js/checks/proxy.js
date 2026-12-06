@@ -1,5 +1,5 @@
 // Proxy and VPN fingerprints: headers, latency, TCP/IP stack, MTU, TLS, HTTP/2.
-import { fetchJSON, ms, sleep } from "../util.js";
+import { fetchJSON, ms } from "../util.js";
 
 export const headersCheck = {
   id: "headers",
@@ -30,6 +30,10 @@ function timingOf(url) {
   return e.responseStart - e.requestStart;
 }
 
+const PINGS = 5; // the best of a few is enough
+const PING_TIMEOUT_MS = 3000;
+const WARM_MS = 60000;
+
 export const rttCheck = {
   id: "rtt",
   section: "proxy",
@@ -37,20 +41,29 @@ export const rttCheck = {
   needs: ["tcp_info"],
   why: "The server's kernel measures the round trip of the TCP connection it has. Behind a proxy, that connection starts at the proxy, so the kernel sees a short round trip while your requests take much longer. The difference is the hidden part of the path. This works even when nothing leaks, and against whole-network tunnels.",
   async run(ctx) {
-    const base = ctx.backend.api("/api/ping");
-    await fetchJSON(`${base}?warm`); // open the connection first
+    const b = ctx.backend;
+    const base = b.api("/api/ping");
+    ctx.progress("Timing requests to the backend…");
+    // The health check opened this connection moments ago; warm it only when
+    // it may have closed since (conn_id below tells if it was reused).
+    if (!(b.lastOk > 0 && performance.now() - b.lastOk < WARM_MS)) await fetchJSON(`${base}?warm`, { timeout: PING_TIMEOUT_MS });
     const samples = [];
     const conns = new Set();
-    for (let i = 0; i < 8; i++) {
+    let lastErr = null;
+    for (let i = 0; i < PINGS; i++) {
       const url = `${base}?n=${i}-${Date.now()}`;
       const t0 = performance.now();
-      const d = await fetchJSON(url);
-      const wall = performance.now() - t0;
-      conns.add(d.conn_id);
-      samples.push(timingOf(url) ?? wall);
-      await sleep(60);
+      try {
+        const d = await fetchJSON(url, { timeout: PING_TIMEOUT_MS });
+        conns.add(d.conn_id);
+        samples.push(timingOf(url) ?? performance.now() - t0);
+      } catch (e) {
+        lastErr = e; // a lost request on a lossy link: the best sample counts anyway
+      }
     }
-    const info = await fetchJSON(ctx.backend.api("/api/info"));
+    if (!samples.length) throw lastErr;
+    const info = await fetchJSON(b.api("/api/info"));
+    ctx.seed("info", info); // the other checks read this connection's view from here
     const stats = info.tcp && info.tcp.stats;
     if (!stats) return { status: "skip", summary: info.tcp && info.tcp.stats_error ? info.tcp.stats_error : "No TCP statistics", rows: [] };
 

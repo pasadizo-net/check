@@ -4,6 +4,12 @@ import { fetchJSON } from "./util.js";
 
 const STORAGE_KEY = "pasadizo-check.backend";
 const POLL_MS = 30000;
+// The first contact needs TCP, TLS and a request, and one lost SYN alone
+// costs a second: it gets more time and one retry before "unreachable".
+const FIRST_TIMEOUT_MS = 9000;
+const POLL_TIMEOUT_MS = 5000;
+// Polls that must fail in a row before a connected backend counts as gone.
+const MAX_FAILS = 2;
 
 function stored() {
   try { return localStorage.getItem(STORAGE_KEY) || ""; } catch { return ""; }
@@ -26,6 +32,9 @@ export const backend = {
   state: "none", // none | checking | connected | offline | error
   health: null,
   error: "",
+  fails: 0,
+  lastOk: 0, // performance.now() of the last good health check
+  busy: false, // a run is going on: no polls, they would disturb it
   listeners: new Set(),
 
   get connected() { return this.state === "connected"; },
@@ -49,6 +58,11 @@ export const backend = {
       history.replaceState(null, "", `${location.pathname}${params.size ? "?" + params : ""}`);
     }
     this.resolve();
+    this.state = this.url ? "checking" : "none";
+    this.health = null;
+    this.error = "";
+    this.fails = 0;
+    this.emit();
   },
 
   emit() { for (const fn of this.listeners) fn(this); },
@@ -59,26 +73,38 @@ export const backend = {
       this.emit();
       return this;
     }
-    const before = this.state;
-    if (before !== "connected") { this.state = "checking"; this.emit(); }
-    try {
-      const h = await fetchJSON(this.api("/api/health"), { timeout: 5000 });
-      if (h.service !== "pasadizo-check") throw new Error("this URL is not a pasadizo-check backend");
-      this.health = h; this.state = "connected"; this.error = "";
-    } catch (e) {
-      this.health = null;
-      this.state = e.name === "AbortError" || e instanceof TypeError ? "offline" : "error";
-      this.error = e.name === "AbortError" ? "timed out" : e.message;
+    const first = this.state !== "connected";
+    if (first && this.state !== "checking") { this.state = "checking"; this.emit(); }
+    let health = null;
+    let err = null;
+    for (let attempt = 0; attempt < (first ? 2 : 1); attempt++) {
+      try {
+        health = await fetchJSON(this.api("/api/health"), { timeout: first ? FIRST_TIMEOUT_MS : POLL_TIMEOUT_MS });
+        err = health.service === "pasadizo-check" ? null : new Error("this URL is not a pasadizo-check backend");
+        break;
+      } catch (e) {
+        err = e;
+        if (e.kind !== "timeout" && e.kind !== "network") break;
+      }
+    }
+    if (!err) {
+      this.health = health; this.state = "connected"; this.error = ""; this.fails = 0;
+      this.lastOk = performance.now();
+    } else {
+      // One lost probe on a lossy link is not an outage.
+      if (!first && ++this.fails < MAX_FAILS) return this;
+      this.health = null; this.fails = 0;
+      this.state = err.kind === "timeout" || err.kind === "network" ? "offline" : "error";
+      this.error = err.message;
     }
     this.emit();
     return this;
   },
 
   startPolling() {
-    setInterval(() => { if (document.visibilityState === "visible") this.check(); }, POLL_MS);
-    document.addEventListener("visibilitychange", () => {
-      if (document.visibilityState === "visible") this.check();
-    });
+    const poll = () => { if (document.visibilityState === "visible" && !this.busy) this.check(); };
+    setInterval(poll, POLL_MS);
+    document.addEventListener("visibilitychange", poll);
   },
 };
 
@@ -93,29 +119,33 @@ const FEATURE_LABELS = {
 };
 
 export function renderIndicator(pill, dialog) {
-  const text = pill.querySelector(".pill-text");
+  const label = pill.querySelector(".pill-label");
+  const hostEl = pill.querySelector(".pill-host");
   const status = dialog.querySelector("#backend-status");
+  const statusText = status.querySelector(".status-text");
   const feats = dialog.querySelector("#backend-features");
   const input = dialog.querySelector("#backend-url");
 
   return (b) => {
     pill.dataset.state = b.state;
+    status.dataset.state = b.state;
     const host = b.url ? b.url.replace(/^https?:\/\//, "") : "";
-    const label = {
+    label.textContent = {
       none: "Backend: not configured",
-      checking: `Backend: connecting…`,
-      connected: `Backend connected`,
+      checking: "Backend: connecting…",
+      connected: "Backend connected",
       offline: "Backend unreachable",
       error: "Backend error",
     }[b.state];
-    text.textContent = label;
+    // Touch screens never show a title: the host is in the pill itself.
+    hostEl.textContent = host ? ` · ${host}` : "";
     pill.title = b.url ? `${host}${b.error ? " — " + b.error : ""}` : "No backend: some checks are skipped";
 
-    status.textContent = {
+    statusText.textContent = {
       none: "No backend is configured. The checks that need a server (DNS, TLS, HTTP/2, TCP, latency, UDP) are skipped; the rest use public services.",
       checking: `Connecting to ${host}…`,
       connected: `Connected to ${host}${b.health && b.health.version ? ` (version ${b.health.version})` : ""}.`,
-      offline: `Cannot reach ${host}${b.error ? ` (${b.error})` : ""}. The server may be down or blocked on your network, or the browser blocked the request.`,
+      offline: `${b.error || `Cannot reach ${host}`}. The server may be down or blocked on your network, or the browser blocked the request.`,
       error: `${host} answered, but: ${b.error}.`,
     }[b.state];
 
@@ -124,7 +154,10 @@ export function renderIndicator(pill, dialog) {
       for (const [k, on] of Object.entries(b.health.features)) {
         const li = document.createElement("li");
         li.className = `badge ${on ? "pass" : "skip"}`;
-        li.textContent = `${on ? "✓" : "–"} ${FEATURE_LABELS[k] || k}`;
+        const state = document.createElement("span");
+        state.className = "sr-only";
+        state.textContent = on ? " (available)" : " (not available)";
+        li.append(FEATURE_LABELS[k] || k, state);
         feats.append(li);
       }
     }

@@ -61,9 +61,15 @@ flowchart LR
 | **Leak** | Something that shows your real network, address or location. |
 | **Info** | A measurement without a verdict, for example when there is nothing to compare with. |
 | **Skipped** | The check needs the backend, or a backend feature that is not available. The card says which. |
-| **Error** | The check could not run; the card says why. |
+| **Error** | The check could not finish, or gave no answer within its time limit (15 seconds for most checks); the card says why. |
 
-The line above the cards sums it up: "Your real network or location is exposed" when there is at least one leak, "No leaks, but a proxy or VPN is detectable" when there are only signals, and "Nothing detectable found" otherwise. **Copy report** puts every result into the clipboard as JSON (or downloads it), which is the easiest way to share results in an issue.
+Each badge also has a glyph (✕ Leak, ! Signal, ✓ No signal, i Info, – Skipped, ⚠ Error), so colour is not the only cue; **What the badges mean** under the summary repeats this table.
+
+The box above the cards sums it up, coloured by the worst result: "Your real network or location is exposed" when there is at least one leak, "No leaks, but a proxy or VPN is detectable" when there are only signals, and "Nothing detectable found" when every check ran and found nothing. The verdict never counts a check that could not run as clean: with skipped or failed checks it says "No problems in 6 of 14 checks; 8 could not run", and next to a leak or a signal it adds how many checks could not run. The counts under it link to the first card with that result.
+
+Cards with a leak or a signal open by themselves; the others open with a click. While the checks run, a bar fills under the summary, and a card that waits for an answer says what it waits for and, after three seconds, for how long. **Run again** keeps the old results on the page, dimmed, and replaces each one when its new result arrives.
+
+**Copy JSON** copies every result with its details as JSON (or downloads it where the clipboard is not available), which is the easiest way to share results in an issue. It waits until the run ends.
 
 ## The checks
 
@@ -92,15 +98,15 @@ Each check below lists what it measures, how it decides, what it needs, and wher
 
 #### DNS goes through the tunnel
 
-- **Measures:** which resolvers ask the backend's DNS server for five random names that the page tries to load, and whether they forward an EDNS Client Subnet.
+- **Measures:** which resolvers ask the backend's DNS server for five random names that the page tries to load, and whether they forward an EDNS Client Subnet. The page asks the backend once (`?wait=`), and the backend answers as soon as the first query arrives.
 - **Decides:** **Leak** when a resolver forwards a client subnet from a network other than the exit (that subnet is part of your real address), or when a resolver sits in another network *and* another country than the exit and is not a known public resolver. **No signal** when DNS goes only to public resolvers (Cloudflare, Google, Quad9, OpenDNS, AdGuard, …) or is resolved in the exit's network or country. **Error** when no query arrives, which usually means the zone is not delegated yet.
 - **Needs:** the backend with `dns.enabled`.
 - **Limits:** a browser with its own encrypted DNS (DoH) shows only that resolver, which says nothing about the operating system's DNS. Check other apps with the commands in the [last section of the page](#using-the-page).
 
 #### UDP (HTTP/3) takes the same path
 
-- **Measures:** up to six requests to the HTTP/3 origin, until one arrives over QUIC; the address over QUIC against the address over TCP. It also shows the QUIC JA4 and the QUIC round trip.
-- **Decides:** **Leak** when the QUIC request comes from another address: UDP goes around the tunnel. **No signal** when HTTP/3 works through the same exit. **Info** when HTTP/3 never connects: UDP is blocked or not carried, or the browser has not tried QUIC yet. Most of the web offers HTTP/3, so a path that never allows it is itself unusual.
+- **Measures:** up to six requests to the HTTP/3 origin in about eleven seconds, until one arrives over QUIC; the address over QUIC against the address over TCP. It also shows the QUIC JA4 and the QUIC round trip.
+- **Decides:** **Leak** when the QUIC request comes from another address: UDP goes around the tunnel. **No signal** when HTTP/3 works through the same exit. **Info** when HTTP/3 never connects: UDP is blocked or not carried, or the browser has not tried QUIC yet. Most of the web offers HTTP/3, so a path that never allows it is itself unusual. Also **Info**, after the first request, when the HTTP/3 port does not answer at all, not even over TCP: filters often block such ports, and then UDP cannot be tested.
 - **Needs:** the backend with a certificate and `http3.enabled`, and UDP open on the HTTP/3 port.
 - **Limits:** browsers decide on their own when to switch to QUIC. Chrome usually does on the second or third request; Firefox and Safari are less predictable. Run the page again before trusting an "Info".
 
@@ -114,7 +120,7 @@ Each check below lists what it measures, how it decides, what it needs, and wher
 
 #### Your latency matches the connection's own round trip
 
-- **Measures:** eight requests on one warm connection, timed with the Resource Timing API (`responseStart − requestStart`, the best sample counts), against the round trip that the server's kernel measured for that TCP connection (`tcpi_min_rtt`).
+- **Measures:** five requests on one warm connection, timed with the Resource Timing API (`responseStart − requestStart`, the best sample counts), against the round trip that the server's kernel measured for that TCP connection (`tcpi_min_rtt`). This check runs first, because the others load the same connection; they wait for it for eight seconds at most.
 - **Why it works:** behind a proxy, the server's TCP connection starts at the proxy, so the kernel sees a short round trip while your requests travel the whole way. The difference is the hidden part of the path. This works even when nothing leaks, and against tunnels that carry a whole network.
 - **Decides:** **Signal** when the gap is more than 50 ms and your latency is more than 1.8 times the kernel's, or more than 25 ms and 1.4 times (a proxy close to you). **No signal** otherwise.
 - **Needs:** the backend on Linux.
@@ -184,7 +190,9 @@ The pill in the header shows the backend's state:
 | ⚪ Backend: not configured | No backend URL is set. Server-side checks are skipped; the rest use public services. |
 | 🔴 Backend unreachable | The URL does not answer: the server is down or blocked on your network, or the browser refused the request. |
 
-The page checks the backend every 30 seconds (when the tab is visible). When a backend comes back after a run with skipped checks, the page runs again by itself.
+The pill also names the backend's host. The checks that need no backend start at once, while the page connects; the first contact gets nine seconds and one retry before the backend counts as unreachable. When every check of a section needs the backend and there is none, the section shows one notice with a **Connect a backend** button instead of its cards.
+
+The page checks the backend every 30 seconds, when the tab is visible and no run is going on. A connected backend counts as unreachable only after two failed checks in a row, so one lost packet does not turn the pill red. When a backend comes back, the page runs again only the checks that were skipped because it was away, and leaves the other results in place.
 
 To use another backend, click the pill and enter its URL, or open the page with `?backend=https://check.example.org`. The choice is kept in the browser's local storage; **Use default** clears it.
 
@@ -310,7 +318,7 @@ The unit runs as a dynamic user with only `CAP_NET_BIND_SERVICE` and a read-only
 ### 7. Verify
 
 ```console
-$ curl -s https://check.example.org/api/health
+$ curl -s https://check.example.org/api/health?pretty
 {
   "status": "ok",
   "service": "pasadizo-check",
@@ -319,7 +327,7 @@ $ curl -s https://check.example.org/api/health
   "dns_zone": "leak.example.org",
   ...
 }
-$ curl -s https://check.example.org/api/info | head -30
+$ curl -s https://check.example.org/api/info?pretty | head -30
 $ curl -s --http3-only https://check.example.org:8443/api/ip     # needs a curl with HTTP/3
 $ journalctl -u pasadizo-check -f
 ```
@@ -387,7 +395,7 @@ The configuration is layered: built-in defaults, then the TOML file, then enviro
 
 ## API reference
 
-Every endpoint is `GET`, returns JSON with `Cache-Control: no-store`, and works with `curl`, which makes the backend useful for checking any program's path, not only browsers.
+Every endpoint is `GET`, returns compact JSON with `Cache-Control: no-store`, and works with `curl`, which makes the backend useful for checking any program's path, not only browsers. Add `?pretty` to any endpoint to indent the JSON. An error is `{"error": "…"}` with a 4xx status, and the page shows its message as it is; an unknown path under `/api/` answers 404 the same way.
 
 | Endpoint | Returns |
 | --- | --- |
@@ -395,7 +403,7 @@ Every endpoint is `GET`, returns JSON with `Cache-Control: no-store`, and works 
 | `/api/info` | Everything about this connection (below). |
 | `/api/ip` | `ip`, `ip_version`, `protocol` and `geo`. |
 | `/api/ping` | `conn_id` and `protocol`, for the latency samples. |
-| `/api/dns/{token}` | The queries recorded for a 16-hex-digit token, each with `resolver`, `ecs`, `type`, `proto`, `name`, `time`, `resolver_geo` and `ecs_geo`. Kept ten minutes. |
+| `/api/dns/{token}` | The queries recorded for a 16-hex-digit token, each with `resolver`, `ecs`, `type`, `proto`, `name`, `time`, `resolver_geo` and `ecs_geo`. Kept ten minutes. With `?wait=N` (seconds, at most 5), it waits for the first query when there is none yet, then a moment longer for the other resolvers, so one request replaces polling. |
 | `/api/geo/{ip}` | `geo` of any address from the local database, or `null`. |
 
 An `/api/info` answer from Firefox over HTTP/2 (shortened):
@@ -462,7 +470,7 @@ deployments/                systemd unit
 configs/                    example configuration
 ```
 
-A check is an object with `id`, `section`, `title`, `why`, optional `backend: true` or `needs: [feature, …]`, and `async run(ctx)` that returns `{ status, summary, rows, raw }`. Register it in `CHECKS` in `web/js/app.js`; the page skips it with a reason when the backend or a feature is missing.
+A check is an object with `id`, `section`, `title`, `why`, optional `backend: true` or `needs: [feature, …]`, an optional `budget` (milliseconds, 15 000 by default; past it the check is an **Error**), and `async run(ctx)` that returns `{ status, summary, rows, raw }`. The summary says the conclusion in everyday words; the technical values go in the rows. `ctx.progress(text)` shows what a slow check waits for. Register it in `CHECKS` in `web/js/app.js`; the page skips it with a reason when the backend or a feature is missing. The context takes a snapshot of the backend when the run starts, so a health check that fails in the middle of a run changes nothing for the checks.
 
 Commands (with [just](https://github.com/casey/just)):
 
@@ -488,6 +496,7 @@ CI (`.github/workflows/test.yaml`) runs golangci-lint, the Go tests with the rac
 | 🔴 Backend unreachable, `curl` fails too | Port 443 closed, service down (`systemctl status pasadizo-check`), or the server is blocked on your network. |
 | DNS: "No DNS query reached the backend's DNS server" | The zone is not delegated, or port 53 is closed. `dig +trace <name>.leak.example.org` shows where it stops. |
 | UDP: "HTTP/3 never connected" every time | UDP on the HTTP/3 port is closed, or the network drops QUIC. `curl --http3-only https://check.example.org:8443/api/ip` tells them apart. |
+| UDP: "The HTTP/3 test port (8443) cannot be reached" | The port is closed in a firewall, or the network blocks it, for TCP as well. |
 | Latency, TCP/IP stack and MTU skipped | The backend does not run on Linux. |
 | TLS and HTTP/2 skipped | No certificate configured. |
 | IPv4/IPv6 check uses `ipify.org` with a backend | `v4.`/`v6.` names are not configured, did not resolve, or are not in the certificate. The page falls back to public services. |

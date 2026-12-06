@@ -17,10 +17,12 @@
       <img src="assets/logo.svg" alt="" width="36" height="36">
       <span><strong>Pasadizo</strong> Check</span>
     </a>
-    <button id="backend-pill" class="pill" type="button" aria-haspopup="dialog" aria-controls="backend-dialog">
-      <span class="dot" aria-hidden="true"></span>
-      <span class="pill-text">Backend: checking…</span>
-    </button>
+    <div class="top-actions">
+      <button id="backend-pill" class="pill" type="button" aria-haspopup="dialog" aria-controls="backend-dialog">
+        <span class="dot" aria-hidden="true"></span>
+        <span class="pill-text"><span class="pill-label">Backend: checking…</span><span class="pill-host"></span></span>
+      </button>
+    </div>
   </div>
 </header>
 
@@ -28,35 +30,43 @@
   <section class="hero">
     <h1>What can they see about your connection?</h1>
     <p class="lead">This page runs the checks that websites, anti-fraud systems and network filters use to spot a proxy or VPN, or to find the real network behind it. Every result says what was measured and why it matters.</p>
-    <div class="summary" id="summary" aria-live="polite">
-      <div class="counts" id="counts"></div>
+    <div class="summary" id="summary" data-status="running">
+      <div class="verdict-box">
+        <p class="verdict" id="verdict"><span class="verdict-glyph" aria-hidden="true"></span><span id="verdict-text">Starting the checks…</span></p>
+        <p class="verdict-note" id="verdict-note" hidden></p>
+        <div class="counts" id="counts"></div>
+      </div>
       <div class="actions">
-        <button id="run" class="btn primary" type="button">Run again</button>
-        <button id="copy" class="btn" type="button">Copy report</button>
+        <button id="run" class="btn primary" type="button" disabled>Running…</button>
+        <button id="copy-json" class="btn" type="button" data-report disabled>Copy JSON</button>
       </div>
     </div>
-    <p class="legend">
-      <span class="badge pass">No signal</span> nothing detectable
-      <span class="badge warn">Signal</span> a sign of a proxy or VPN
-      <span class="badge fail">Leak</span> shows your real network or location
-      <span class="badge info">Info</span>
-      <span class="badge skip">Skipped</span>
-    </p>
+    <details class="legend">
+      <summary>What the badges mean</summary>
+      <dl>
+        <div><dt><span class="badge fail">Leak</span></dt><dd>Shows your real network, address or location.</dd></div>
+        <div><dt><span class="badge warn">Signal</span></dt><dd>Tells a server that a proxy or VPN is in use.</dd></div>
+        <div><dt><span class="badge pass">No signal</span></dt><dd>This check found nothing.</dd></div>
+        <div><dt><span class="badge info">Info</span></dt><dd>A measurement with nothing to compare it with.</dd></div>
+        <div><dt><span class="badge skip">Skipped</span></dt><dd>Needs the backend, or a feature it does not offer.</dd></div>
+        <div><dt><span class="badge error">Error</span></dt><dd>The check could not finish; the card says why.</dd></div>
+      </dl>
+    </details>
   </section>
 
-  <section class="group" data-section="exit">
+  <section class="group" id="group-exit" data-section="exit">
     <h2>Leaks around the tunnel</h2>
     <p class="group-lead">Traffic that goes around the tunnel shows your real address or network to the other side.</p>
     <div class="cards"></div>
   </section>
 
-  <section class="group" data-section="proxy">
+  <section class="group" id="group-proxy" data-section="proxy">
     <h2>Proxy and VPN fingerprints</h2>
     <p class="group-lead">Even when nothing leaks, the way a connection looks can tell a server that a proxy or VPN made it.</p>
     <div class="cards"></div>
   </section>
 
-  <section class="group" data-section="browser">
+  <section class="group" id="group-browser" data-section="browser">
     <h2>Browser consistency</h2>
     <p class="group-lead">Your browser describes your device and region. Sites compare this description with the network you arrive from.</p>
     <div class="cards"></div>
@@ -93,6 +103,8 @@
   </section>
 </main>
 
+<p id="live" class="sr-only" role="status"></p>
+
 <footer class="foot">
   <div class="wrap">
     <a href="https://github.com/pasadizo-net/check">Source</a> ·
@@ -101,17 +113,22 @@
   </div>
 </footer>
 
-<dialog id="backend-dialog" class="dialog">
+<dialog id="backend-dialog" class="dialog" aria-labelledby="backend-title">
   <form method="dialog" class="dialog-body" id="backend-form">
-    <h2>Backend</h2>
-    <p id="backend-status" class="muted"></p>
+    <div class="dialog-head">
+      <h2 id="backend-title">Backend</h2>
+      <button class="icon-btn dialog-x" value="cancel" type="submit" formnovalidate aria-label="Close">
+        <svg viewBox="0 0 24 24" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+    </div>
+    <p id="backend-status" class="status"><span class="dot" aria-hidden="true"></span><span class="status-text"></span></p>
     <ul id="backend-features" class="features"></ul>
     <label for="backend-url">Backend URL</label>
     <input id="backend-url" type="url" placeholder="https://check.example.org" autocomplete="off" spellcheck="false">
     <p class="muted small">Leave empty to use the default. The value stays in this browser only.</p>
     <div class="dialog-actions">
-      <button class="btn" value="reset" type="submit">Use default</button>
-      <button class="btn" value="retry" type="submit">Retry</button>
+      <button class="btn" value="reset" type="submit" formnovalidate>Use default</button>
+      <button class="btn" value="retry" type="submit" formnovalidate>Retry</button>
       <button class="btn primary" value="save" type="submit">Save and run</button>
     </div>
   </form>
@@ -119,16 +136,22 @@
 
 <template id="card-tpl">
   <article class="card">
-    <button class="card-head" type="button" aria-expanded="false">
-      <span class="badge"></span>
-      <span class="card-title"></span>
-      <span class="card-summary"></span>
-      <span class="chev" aria-hidden="true"></span>
-    </button>
-    <div class="card-body" hidden>
-      <table class="kv"><tbody></tbody></table>
-      <p class="why"></p>
-      <details class="raw"><summary>Raw data</summary><pre></pre></details>
+    <h3 class="card-h">
+      <button class="card-head" type="button" aria-expanded="false">
+        <span class="badge"></span>
+        <span class="card-title"></span>
+        <span class="card-summary"></span>
+        <span class="chev" aria-hidden="true"></span>
+      </button>
+    </h3>
+    <div class="card-panel" inert>
+      <div class="card-clip">
+        <div class="card-body">
+          <table class="kv"><tbody></tbody></table>
+          <p class="why"><strong>Why it matters:</strong> <span class="why-text"></span></p>
+          <details class="raw"><summary>Raw data</summary><pre></pre></details>
+        </div>
+      </div>
     </div>
   </article>
 </template>

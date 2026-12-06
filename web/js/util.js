@@ -1,12 +1,49 @@
 // Small helpers shared by the checks.
 
+const seconds = (msec) => `${Number((msec / 1000).toFixed(1))} s`;
+
+export function hostOf(url) {
+  try {
+    return new URL(url, globalThis.location?.href).host || url;
+  } catch {
+    return url;
+  }
+}
+
+function fetchError(kind, message, status) {
+  return Object.assign(new Error(message), { kind, status });
+}
+
+// fetchJSON fetches url and parses the JSON answer. A failure is a sentence a
+// person can read, naming the host, with `kind` for the code: timeout,
+// network (blocked, offline, refused or CORS), http (the backend's own
+// {"error"} message when it sent one) or parse.
 export async function fetchJSON(url, { timeout = 6000 } = {}) {
+  const host = hostOf(url);
   const ctrl = new AbortController();
   const timer = setTimeout(() => ctrl.abort(), timeout);
+  const late = () => fetchError("timeout", `${host} did not answer within ${seconds(timeout)}`);
   try {
-    const res = await fetch(url, { cache: "no-store", credentials: "omit", signal: ctrl.signal });
-    if (!res.ok) throw new Error(`${res.status} ${res.statusText}`);
-    return await res.json();
+    let res;
+    try {
+      res = await fetch(url, { cache: "no-store", credentials: "omit", signal: ctrl.signal });
+    } catch (e) {
+      if (ctrl.signal.aborted || e.name === "AbortError") throw late();
+      throw fetchError("network", `${host} could not be reached (blocked, offline or refused)`);
+    }
+    if (!res.ok) {
+      let msg = "";
+      try {
+        msg = (await res.json()).error || "";
+      } catch { /* not JSON: an HTTP/2 answer has no status text either */ }
+      throw fetchError("http", msg || `${host} answered HTTP ${res.status}`, res.status);
+    }
+    try {
+      return await res.json();
+    } catch {
+      if (ctrl.signal.aborted) throw late();
+      throw fetchError("parse", `${host} did not answer with JSON`);
+    }
   } finally {
     clearTimeout(timer);
   }
@@ -14,8 +51,13 @@ export async function fetchJSON(url, { timeout = 6000 } = {}) {
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-export function withTimeout(promise, ms, value) {
-  return Promise.race([promise, sleep(ms).then(() => value)]);
+// withDeadline settles like promise, or rejects with message after ms.
+export function withDeadline(promise, ms, message) {
+  let timer;
+  const late = new Promise((_, reject) => {
+    timer = setTimeout(() => reject(fetchError("timeout", message)), ms);
+  });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
 }
 
 export function randomHex(bytes) {
@@ -86,13 +128,15 @@ function normalizeIpapi(d) {
   };
 }
 
+// Both services are often filtered in Iran: short timeouts keep a blocked one
+// from holding every check that needs the exit's network.
 export async function publicGeo(ip) {
   try {
-    const g = normalizeIpwho(await fetchJSON(`https://ipwho.is/${encodeURIComponent(ip)}`));
+    const g = normalizeIpwho(await fetchJSON(`https://ipwho.is/${encodeURIComponent(ip)}`, { timeout: 4000 }));
     if (g) return g;
   } catch { /* try the next service */ }
   try {
-    return normalizeIpapi(await fetchJSON(`https://ipapi.co/${encodeURIComponent(ip)}/json/`));
+    return normalizeIpapi(await fetchJSON(`https://ipapi.co/${encodeURIComponent(ip)}/json/`, { timeout: 4000 }));
   } catch {
     return null;
   }
@@ -165,3 +209,26 @@ export function fmtOffset(min) {
 }
 
 export const ms = (v) => (v === null || v === undefined || Number.isNaN(v) ? "?" : `${v.toFixed(1)} ms`);
+
+// --- results -----------------------------------------------------------------
+
+export const LABEL = { pass: "No signal", warn: "Signal", fail: "Leak", info: "Info", skip: "Skipped", error: "Error", running: "Running" };
+// Severity order, for the counts and the text report.
+export const ORDER = ["fail", "warn", "pass", "info", "skip", "error"];
+
+// verdict sums up the counts of finished checks. It never claims more than
+// the checks that ran: skipped and failed checks are named, not counted as
+// clean.
+export function verdict(counts, total) {
+  const missed = (counts.skip || 0) + (counts.error || 0);
+  const ran = total - missed;
+  const note = missed ? `${missed} of ${total} checks could not run` : "";
+  if (counts.fail) return { status: "fail", text: "Your real network or location is exposed", note };
+  if (counts.warn) {
+    return { status: "warn", text: missed ? "No leaks found, but a proxy or VPN is detectable" : "No leaks, but a proxy or VPN is detectable", note };
+  }
+  if (!ran) return { status: "partial", text: `None of the ${total} checks could run`, note: "" };
+  if (missed) return { status: "partial", text: `No problems in ${ran} of ${total} checks; ${missed} could not run`, note: "" };
+  return { status: "pass", text: "Nothing detectable found", note: "" };
+}
+
