@@ -19,6 +19,7 @@ const EARLY = [uaCheck];
 const RTT_HOLD_MS = 8000;
 const DEFAULT_BUDGET_MS = 15000;
 const SHOW_ELAPSED_AFTER_S = 3;
+const THEME_KEY = "pasadizo-check.theme";
 
 const $ = (sel) => document.querySelector(sel);
 const cards = new Map();
@@ -374,7 +375,7 @@ function renderCLI() {
   pre.textContent = lines.join("\n");
 }
 
-// --- backend dialog -------------------------------------------------------------
+// --- backend dialog and theme -------------------------------------------------
 
 function setupDialog() {
   const pill = $("#backend-pill");
@@ -401,7 +402,37 @@ function setupDialog() {
   });
 }
 
+function setupTheme() {
+  const btn = $("#theme");
+  const root = document.documentElement;
+  const dark = matchMedia("(prefers-color-scheme: dark)");
+  const system = () => (dark.matches ? "dark" : "light");
+  const current = () => root.dataset.theme || system();
+  const label = () => {
+    const text = current() === "dark" ? "Switch to the light theme" : "Switch to the dark theme";
+    btn.setAttribute("aria-label", text);
+    btn.title = text;
+  };
+  btn.addEventListener("click", () => {
+    const next = current() === "dark" ? "light" : "dark";
+    // Back on the system's own choice: follow the system again.
+    try {
+      if (next === system()) {
+        delete root.dataset.theme;
+        localStorage.removeItem(THEME_KEY);
+      } else {
+        root.dataset.theme = next;
+        localStorage.setItem(THEME_KEY, next);
+      }
+    } catch { /* private mode: the choice lasts for this page view */ }
+    label();
+  });
+  dark.addEventListener("change", label);
+  label();
+}
+
 function main() {
+  setupTheme();
   buildCards();
   setupDialog();
   setupReports();

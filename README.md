@@ -194,6 +194,8 @@ The pill also names the backend's host. The checks that need no backend start at
 
 The page checks the backend every 30 seconds, when the tab is visible and no run is going on. A connected backend counts as unreachable only after two failed checks in a row, so one lost packet does not turn the pill red. When a backend comes back, the page runs again only the checks that were skipped because it was away, and leaves the other results in place.
 
+The sun and moon button next to the pill switches between the light and the dark theme; the choice stays in the browser's local storage. Choosing the theme the system already uses follows the system again.
+
 To use another backend, click the pill and enter its URL, or open the page with `?backend=https://check.example.org`. The choice is kept in the browser's local storage; **Use default** clears it.
 
 ## The backend

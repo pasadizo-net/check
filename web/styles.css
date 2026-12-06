@@ -1,6 +1,6 @@
 /* Pasadizo Check. System fonts and no external resources: the page must load
    on slow, filtered networks. One palette serves both themes through
-   light-dark(). */
+   light-dark(); data-theme on <html> overrides the system's choice. */
 
 :root {
   color-scheme: light dark;
@@ -37,6 +37,9 @@
   --header-bg: #1e1b4b;
   --header-text: #ead8b8;
 }
+
+:root[data-theme="light"] { color-scheme: light; }
+:root[data-theme="dark"] { color-scheme: dark; }
 
 @supports (color: light-dark(#000, #fff)) {
   :root {
@@ -122,6 +125,18 @@ code, pre { font-family: var(--mono); font-size: 0.88em; }
 .icon-btn {
   display: inline-grid; place-items: center; inline-size: 34px; block-size: 34px; padding: 0;
   border-radius: 50%; flex: none;
+}
+
+/* The theme button shows where a click goes: the sun in the dark theme. */
+.theme .sun { display: none; }
+:root[data-theme="dark"] .theme .sun { display: block; }
+:root[data-theme="dark"] .theme .moon { display: none; }
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .theme .sun { display: block; }
+  :root:not([data-theme="light"]) .theme .moon { display: none; }
+}
+@supports not (color: light-dark(#000, #fff)) {
+  .theme { display: none; }
 }
 
 .dot { inline-size: 9px; block-size: 9px; border-radius: 50%; background: var(--skip); flex: none; }
